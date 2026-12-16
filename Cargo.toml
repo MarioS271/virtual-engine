@@ -1,0 +1,17 @@
+[package]
+name = "virtual-engine"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bytemuck = { version = "1.25.2", features = ["derive"] }
+cpal = "0.18.2"
+glam = { version = "0.34.3", features = ["bytemuck"] }
+slint = { version = "1.19.1", features = ["unstable-wgpu-30", "renderer-femtovg-wgpu"] }
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+[dev-dependencies]
+futures-lite = "2.7"
+png = "0.18.1"

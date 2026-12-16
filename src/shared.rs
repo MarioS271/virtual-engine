@@ -1,0 +1,117 @@
+//! State shared between the UI thread and the audio thread (which runs the simulation).
+
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering::Relaxed};
+
+#[derive(Default)]
+pub struct AtomicF32(AtomicU32);
+
+impl AtomicF32 {
+    pub fn load(&self) -> f32 {
+        f32::from_bits(self.0.load(Relaxed))
+    }
+
+    pub fn store(&self, v: f32) {
+        self.0.store(v.to_bits(), Relaxed);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum EngineState {
+    Off = 0,
+    Cranking = 1,
+    Running = 2,
+    Stalled = 3,
+    Blown = 4,
+}
+
+#[derive(Clone, Copy)]
+#[repr(u32)]
+pub enum Hint {
+    ClutchToShift = 1,
+    Stalled = 2,
+    ClutchToStart = 3,
+    Blown = 4,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(i32)]
+pub enum TurboSound {
+    Off = 0,
+    BlowOff = 1,
+    Flutter = 2,
+}
+
+impl TurboSound {
+    pub fn from_i32(v: i32) -> Self {
+        match v {
+            0 => Self::Off,
+            2 => Self::Flutter,
+            _ => Self::BlowOff,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Shared {
+    // Inputs (UI -> simulation)
+    pub gas: AtomicBool,
+    pub clutch: AtomicBool,
+    pub brake: AtomicBool,
+    /// Pending gear changes: +1 per upshift request, -1 per downshift request.
+    pub shift: AtomicI32,
+    /// Set by the UI to start or stop the engine.
+    pub ignition: AtomicBool,
+    pub engine: AtomicUsize,
+    pub volume: AtomicF32,
+    /// Set by the UI to replace a blown engine.
+    pub repair: AtomicBool,
+    pub pops_on: AtomicBool,
+    pub limiter_on: AtomicBool,
+    pub turbo_sound: AtomicI32,
+    /// Simulation seconds per real second (1 = real time, 0.05 = 1/20 slow motion).
+    pub time_scale: AtomicF32,
+
+    // Outputs (simulation -> UI)
+    pub rpm: AtomicF32,
+    pub kmh: AtomicF32,
+    pub throttle_pos: AtomicF32,
+    pub clutch_pos: AtomicF32,
+    pub brake_pos: AtomicF32,
+    /// Boost pressure relative to the engine's maximum, 0..1.
+    pub boost: AtomicF32,
+    /// 0 = neutral.
+    pub gear: AtomicI32,
+    pub state: AtomicI32,
+    pub limiter: AtomicBool,
+    /// Last hint code and a counter that changes with every hint.
+    /// Simulation clock, and simulation seconds since the engine blew (negative if intact).
+    pub sim_time: AtomicF32,
+    pub blown_time: AtomicF32,
+    /// Crank angle in degrees (0..720), the same angle the sound is generated from.
+    pub crank: AtomicF32,
+    /// The cylinders are burning fuel (running, no fuel or limiter cut).
+    pub firing: AtomicBool,
+    /// Cylinder filling, 0..1.
+    pub load: AtomicF32,
+    pub hint_code: AtomicU32,
+    pub hint_seq: AtomicU32,
+}
+
+impl Shared {
+    pub fn new() -> Self {
+        let s = Self::default();
+        s.volume.store(0.7);
+        s.time_scale.store(1.0);
+        s.blown_time.store(-1.0);
+        s.pops_on.store(true, Relaxed);
+        s.limiter_on.store(true, Relaxed);
+        s.turbo_sound.store(TurboSound::BlowOff as i32, Relaxed);
+        s
+    }
+
+    pub fn hint(&self, hint: Hint) {
+        self.hint_code.store(hint as u32, Relaxed);
+        self.hint_seq.fetch_add(1, Relaxed);
+    }
+}

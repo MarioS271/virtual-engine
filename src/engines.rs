@@ -1,0 +1,385 @@
+//! Engine and vehicle presets.
+
+use std::f32::consts::PI;
+
+pub struct Turbo {
+    /// Boost starts building at this rpm ...
+    pub spool_start: f32,
+    /// ... and is fully available from this rpm.
+    pub spool_full: f32,
+    /// Share of full-boost torque available without boost.
+    pub na_frac: f32,
+    pub max_bar: f32,
+}
+
+pub struct Sound {
+    /// Width of one exhaust pulse in crank degrees (smaller = sharper, brighter).
+    pub pulse_deg: f32,
+    /// Amount of turbulent noise riding on each pulse.
+    pub roughness: f32,
+    /// Exhaust pipe length per pipe in metres (one pipe per bank for dual exhausts).
+    pub pipes: Vec<f32>,
+    /// Reflection at the open pipe end (negative, below 1 in magnitude).
+    pub reflect: f32,
+    pub muffler_hz: f32,
+    pub body_hz: f32,
+    pub body_gain: f32,
+    /// Mechanical noise per combustion (injectors, valvetrain, diesel knock).
+    pub clatter: f32,
+    /// Tendency to pop and crackle on overrun.
+    pub pops: f32,
+    pub volume: f32,
+    /// Stereo separation of the pipes, 0..1.
+    pub stereo: f32,
+    /// Gearbox whine.
+    pub whine: f32,
+}
+
+pub struct Car {
+    pub name: &'static str,
+    pub mass: f32,
+    pub gears: Vec<f32>,
+    pub final_drive: f32,
+    pub wheel_r: f32,
+    /// Drag coefficient times frontal area in m².
+    pub cda: f32,
+    pub crr: f32,
+    /// Largest drive force the tyres transmit, as a fraction of the car's weight.
+    pub traction: f32,
+    pub gauge_kmh: f32,
+}
+
+/// How the cylinders sit around the crankshaft.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Arrangement {
+    Inline,
+    /// V engine with the given bank angle in degrees.
+    V(f32),
+    Boxer,
+}
+
+/// Mechanical layout, used to draw the engine.
+pub struct Geometry {
+    pub arrangement: Arrangement,
+    /// Bank of each cylinder (index = cylinder - 1); 0 for every cylinder of an inline engine.
+    pub bank: Vec<usize>,
+    pub bore_mm: f32,
+    pub stroke_mm: f32,
+    pub valves_per_cyl: usize,
+    /// Pushrod engine with one camshaft in the block instead of overhead camshafts.
+    pub pushrods: bool,
+    pub diesel: bool,
+}
+
+pub struct EngineSpec {
+    pub name: &'static str,
+    pub layout: &'static str,
+    pub displacement_l: f32,
+    /// Cylinder numbers (1-based) in firing order. Firing is evenly spaced over 720°.
+    pub firing_order: Vec<usize>,
+    /// Exhaust pipe each cylinder (1-based numbering, index = cylinder - 1) feeds.
+    pub pipe_of: Vec<usize>,
+    /// Header length per cylinder in metres.
+    pub header_m: Vec<f32>,
+    /// Full-load torque curve (rpm, Nm); with a turbo, at full boost.
+    pub torque: Vec<(f32, f32)>,
+    pub idle_rpm: f32,
+    pub redline_rpm: f32,
+    pub limiter_rpm: f32,
+    /// Rotating inertia of crank, flywheel and clutch in kg·m².
+    pub inertia: f32,
+    pub turbo: Option<Turbo>,
+    pub geometry: Geometry,
+    pub sound: Sound,
+    pub car: Car,
+}
+
+impl EngineSpec {
+    pub fn cylinders(&self) -> usize {
+        self.firing_order.len()
+    }
+
+    /// Crank angle in degrees (0..720) at which cylinder `cyl` (0-based) fires.
+    pub fn firing_angle(&self, cyl: usize) -> f32 {
+        let pos = self.firing_order.iter().position(|&c| c == cyl + 1).unwrap();
+        pos as f32 * 720.0 / self.cylinders() as f32
+    }
+
+    pub fn torque_at(&self, rpm: f32) -> f32 {
+        let c = &self.torque;
+        let (r0, t0) = c[0];
+        if rpm <= r0 {
+            return t0 * (0.4 + 0.6 * (rpm / r0).max(0.0));
+        }
+        for w in c.windows(2) {
+            if rpm <= w[1].0 {
+                let t = (rpm - w[0].0) / (w[1].0 - w[0].0);
+                return w[0].1 + t * (w[1].1 - w[0].1);
+            }
+        }
+        let (rl, tl) = *c.last().unwrap();
+        (tl * (1.0 - (rpm - rl) / (0.4 * self.limiter_rpm))).max(0.0)
+    }
+
+    fn vd_4pi(&self) -> f32 {
+        self.displacement_l * 1e-3 / (4.0 * PI)
+    }
+
+    /// Mechanical friction torque (Nm), from a friction mean effective pressure.
+    pub fn friction(&self, rpm: f32) -> f32 {
+        self.vd_4pi() * (0.7e5 + 0.15e5 * rpm / 1000.0)
+    }
+
+    /// Pumping loss with the throttle fully closed (Nm).
+    pub fn pumping(&self, rpm: f32) -> f32 {
+        self.vd_4pi() * (0.4e5 + 0.1e5 * rpm / 1000.0)
+    }
+
+    pub fn starter_torque(&self) -> f32 {
+        3.0 * (self.friction(0.0) + self.pumping(0.0))
+    }
+
+    pub fn max_torque(&self) -> f32 {
+        self.torque.iter().map(|p| p.1).fold(0.0, f32::max)
+    }
+
+    pub fn max_power_kw(&self) -> f32 {
+        let mut best = 0.0f32;
+        let mut rpm = 500.0;
+        while rpm <= self.limiter_rpm {
+            best = best.max(self.torque_at(rpm) * rpm * 2.0 * PI / 60.0);
+            rpm += 25.0;
+        }
+        best / 1000.0
+    }
+
+    pub fn clutch_capacity(&self) -> f32 {
+        1.7 * self.max_torque()
+    }
+
+    /// The engine destroys itself beyond this speed.
+    pub fn critical_rpm(&self) -> f32 {
+        (self.limiter_rpm * 1.15 / 100.0).round() * 100.0
+    }
+
+    pub fn gauge_max_rpm(&self) -> f32 {
+        (self.critical_rpm() / 1000.0).ceil() * 1000.0
+    }
+}
+
+fn banks(n: usize, f: impl Fn(usize) -> usize) -> Vec<usize> {
+    (1..=n).map(f).collect()
+}
+
+pub fn all() -> Vec<EngineSpec> {
+    vec![
+        EngineSpec {
+            name: "R3 1.0 Turbo",
+            layout: "Reihe, 3 Zylinder",
+            displacement_l: 1.0,
+            firing_order: vec![1, 2, 3],
+            pipe_of: vec![0; 3],
+            header_m: vec![0.42, 0.48, 0.45],
+            torque: vec![(800.0, 90.0), (1500.0, 170.0), (2000.0, 200.0), (3500.0, 200.0), (4500.0, 185.0), (5500.0, 165.0), (6200.0, 140.0)],
+            idle_rpm: 850.0,
+            redline_rpm: 6200.0,
+            limiter_rpm: 6400.0,
+            inertia: 0.11,
+            turbo: Some(Turbo { spool_start: 1200.0, spool_full: 2600.0, na_frac: 0.55, max_bar: 1.1 }),
+            geometry: Geometry { arrangement: Arrangement::Inline, bank: vec![0; 3], bore_mm: 71.9, stroke_mm: 82.0, valves_per_cyl: 4, pushrods: false, diesel: false },
+            sound: Sound {
+                pulse_deg: 26.0, roughness: 0.35, pipes: vec![1.6], reflect: -0.5, muffler_hz: 950.0,
+                body_hz: 110.0, body_gain: 0.6, clatter: 0.08, pops: 0.1, volume: 0.8, stereo: 0.0, whine: 0.4,
+            },
+            car: Car {
+                name: "Kleinwagen", mass: 1150.0, gears: vec![3.77, 2.12, 1.36, 1.03, 0.84], final_drive: 3.65,
+                wheel_r: 0.30, cda: 0.62, crr: 0.012, traction: 0.6, gauge_kmh: 240.0,
+            },
+        },
+        EngineSpec {
+            name: "R4 2.0 Sauger",
+            layout: "Reihe, 4 Zylinder",
+            displacement_l: 2.0,
+            firing_order: vec![1, 3, 4, 2],
+            pipe_of: vec![0; 4],
+            header_m: vec![0.55, 0.6, 0.6, 0.55],
+            torque: vec![(800.0, 135.0), (2000.0, 165.0), (3500.0, 190.0), (5000.0, 205.0), (6000.0, 213.0), (7000.0, 206.0), (7800.0, 192.0), (8600.0, 160.0)],
+            idle_rpm: 850.0,
+            redline_rpm: 8000.0,
+            limiter_rpm: 8300.0,
+            inertia: 0.13,
+            turbo: None,
+            geometry: Geometry { arrangement: Arrangement::Inline, bank: vec![0; 4], bore_mm: 86.0, stroke_mm: 86.0, valves_per_cyl: 4, pushrods: false, diesel: false },
+            sound: Sound {
+                pulse_deg: 18.0, roughness: 0.3, pipes: vec![1.8], reflect: -0.55, muffler_hz: 1800.0,
+                body_hz: 140.0, body_gain: 0.5, clatter: 0.06, pops: 0.35, volume: 0.9, stereo: 0.0, whine: 0.5,
+            },
+            car: Car {
+                name: "Kompaktsportler", mass: 1280.0, gears: vec![3.27, 2.13, 1.52, 1.15, 0.92, 0.78], final_drive: 4.53,
+                wheel_r: 0.31, cda: 0.66, crr: 0.012, traction: 0.65, gauge_kmh: 280.0,
+            },
+        },
+        EngineSpec {
+            name: "R4 2.0 Diesel",
+            layout: "Reihe, 4 Zylinder",
+            displacement_l: 2.0,
+            firing_order: vec![1, 3, 4, 2],
+            pipe_of: vec![0; 4],
+            header_m: vec![0.5, 0.5, 0.5, 0.5],
+            torque: vec![(800.0, 150.0), (1250.0, 260.0), (1750.0, 340.0), (2750.0, 340.0), (3500.0, 300.0), (4200.0, 240.0), (4800.0, 170.0)],
+            idle_rpm: 800.0,
+            redline_rpm: 4500.0,
+            limiter_rpm: 4800.0,
+            inertia: 0.20,
+            turbo: Some(Turbo { spool_start: 1000.0, spool_full: 2000.0, na_frac: 0.45, max_bar: 1.4 }),
+            geometry: Geometry { arrangement: Arrangement::Inline, bank: vec![0; 4], bore_mm: 81.0, stroke_mm: 95.5, valves_per_cyl: 4, pushrods: false, diesel: true },
+            sound: Sound {
+                pulse_deg: 12.0, roughness: 0.5, pipes: vec![2.0], reflect: -0.45, muffler_hz: 700.0,
+                body_hz: 90.0, body_gain: 0.8, clatter: 0.9, pops: 0.0, volume: 0.8, stereo: 0.0, whine: 0.3,
+            },
+            car: Car {
+                name: "Kombi", mass: 1450.0, gears: vec![3.78, 2.12, 1.27, 0.87, 0.67, 0.56], final_drive: 3.65,
+                wheel_r: 0.32, cda: 0.68, crr: 0.011, traction: 0.6, gauge_kmh: 240.0,
+            },
+        },
+        EngineSpec {
+            name: "Boxer 4 2.5 Turbo",
+            layout: "Boxer, 4 Zylinder, ungleich lange Krümmer",
+            displacement_l: 2.5,
+            firing_order: vec![1, 3, 2, 4],
+            pipe_of: vec![0; 4],
+            header_m: vec![0.35, 1.55, 0.75, 1.25],
+            torque: vec![(800.0, 150.0), (2000.0, 260.0), (3000.0, 390.0), (4000.0, 407.0), (5000.0, 380.0), (6000.0, 340.0), (6700.0, 300.0), (7200.0, 250.0)],
+            idle_rpm: 750.0,
+            redline_rpm: 6700.0,
+            limiter_rpm: 7000.0,
+            inertia: 0.17,
+            turbo: Some(Turbo { spool_start: 2000.0, spool_full: 3400.0, na_frac: 0.5, max_bar: 1.2 }),
+            geometry: Geometry { arrangement: Arrangement::Boxer, bank: vec![0, 1, 0, 1], bore_mm: 99.5, stroke_mm: 79.0, valves_per_cyl: 4, pushrods: false, diesel: false },
+            sound: Sound {
+                pulse_deg: 24.0, roughness: 0.35, pipes: vec![2.2], reflect: -0.55, muffler_hz: 1100.0,
+                body_hz: 95.0, body_gain: 0.8, clatter: 0.07, pops: 0.4, volume: 1.0, stereo: 0.0, whine: 0.6,
+            },
+            car: Car {
+                name: "Rallye-Limousine", mass: 1500.0, gears: vec![3.64, 2.24, 1.52, 1.14, 0.97, 0.76], final_drive: 3.9,
+                wheel_r: 0.33, cda: 0.70, crr: 0.012, traction: 1.0, gauge_kmh: 300.0,
+            },
+        },
+        EngineSpec {
+            name: "R6 3.0 Biturbo",
+            layout: "Reihe, 6 Zylinder",
+            displacement_l: 3.0,
+            firing_order: vec![1, 5, 3, 6, 2, 4],
+            pipe_of: banks(6, |c| usize::from(c > 3)),
+            header_m: vec![0.6; 6],
+            torque: vec![(800.0, 250.0), (1500.0, 450.0), (2000.0, 500.0), (5000.0, 500.0), (6000.0, 460.0), (6500.0, 420.0), (7200.0, 330.0)],
+            idle_rpm: 700.0,
+            redline_rpm: 7000.0,
+            limiter_rpm: 7200.0,
+            inertia: 0.20,
+            turbo: Some(Turbo { spool_start: 1300.0, spool_full: 2300.0, na_frac: 0.5, max_bar: 1.0 }),
+            geometry: Geometry { arrangement: Arrangement::Inline, bank: vec![0; 6], bore_mm: 82.0, stroke_mm: 94.6, valves_per_cyl: 4, pushrods: false, diesel: false },
+            sound: Sound {
+                pulse_deg: 20.0, roughness: 0.25, pipes: vec![2.4, 2.5], reflect: -0.55, muffler_hz: 1300.0,
+                body_hz: 120.0, body_gain: 0.6, clatter: 0.05, pops: 0.5, volume: 1.0, stereo: 0.25, whine: 0.5,
+            },
+            car: Car {
+                name: "Sportcoupé", mass: 1600.0, gears: vec![4.11, 2.32, 1.54, 1.18, 1.0, 0.85], final_drive: 3.46,
+                wheel_r: 0.34, cda: 0.62, crr: 0.012, traction: 0.7, gauge_kmh: 320.0,
+            },
+        },
+        EngineSpec {
+            name: "V8 6.2 Crossplane",
+            layout: "V8 90°, Crossplane-Kurbelwelle",
+            displacement_l: 6.2,
+            // GM LS firing order; odd cylinders on the left bank, even on the right.
+            firing_order: vec![1, 8, 7, 2, 6, 5, 4, 3],
+            pipe_of: banks(8, |c| usize::from(c % 2 == 0)),
+            header_m: vec![0.8, 0.8, 0.85, 0.85, 0.9, 0.9, 0.82, 0.82],
+            torque: vec![(700.0, 420.0), (1500.0, 520.0), (3000.0, 580.0), (4600.0, 630.0), (5500.0, 600.0), (6200.0, 560.0), (6600.0, 510.0), (7200.0, 380.0)],
+            idle_rpm: 650.0,
+            redline_rpm: 6600.0,
+            limiter_rpm: 6800.0,
+            inertia: 0.28,
+            turbo: None,
+            geometry: Geometry { arrangement: Arrangement::V(90.0), bank: banks(8, |c| usize::from(c % 2 == 0)), bore_mm: 103.25, stroke_mm: 92.0, valves_per_cyl: 2, pushrods: true, diesel: false },
+            sound: Sound {
+                pulse_deg: 28.0, roughness: 0.3, pipes: vec![2.6, 2.9], reflect: -0.6, muffler_hz: 900.0,
+                body_hz: 80.0, body_gain: 0.9, clatter: 0.05, pops: 0.5, volume: 1.25, stereo: 0.6, whine: 0.4,
+            },
+            car: Car {
+                name: "Muscle-Car", mass: 1650.0, gears: vec![2.97, 2.07, 1.43, 1.0, 0.84, 0.57], final_drive: 3.42,
+                wheel_r: 0.34, cda: 0.70, crr: 0.012, traction: 0.6, gauge_kmh: 320.0,
+            },
+        },
+        EngineSpec {
+            name: "V8 3.9 Flatplane",
+            layout: "V8 90°, Flatplane-Kurbelwelle",
+            displacement_l: 3.9,
+            firing_order: vec![1, 5, 3, 7, 4, 8, 2, 6],
+            pipe_of: banks(8, |c| usize::from(c > 4)),
+            header_m: vec![0.55; 8],
+            torque: vec![(1000.0, 300.0), (3000.0, 400.0), (4500.0, 480.0), (6000.0, 540.0), (7000.0, 535.0), (8000.0, 510.0), (9000.0, 465.0), (9500.0, 400.0)],
+            idle_rpm: 1000.0,
+            redline_rpm: 9000.0,
+            limiter_rpm: 9200.0,
+            inertia: 0.14,
+            turbo: None,
+            geometry: Geometry { arrangement: Arrangement::V(90.0), bank: banks(8, |c| usize::from(c > 4)), bore_mm: 86.5, stroke_mm: 83.0, valves_per_cyl: 4, pushrods: false, diesel: false },
+            sound: Sound {
+                pulse_deg: 16.0, roughness: 0.22, pipes: vec![1.9, 1.9], reflect: -0.5, muffler_hz: 2600.0,
+                body_hz: 160.0, body_gain: 0.4, clatter: 0.05, pops: 0.6, volume: 1.15, stereo: 0.5, whine: 0.8,
+            },
+            car: Car {
+                name: "Supersportwagen", mass: 1480.0, gears: vec![3.08, 2.19, 1.63, 1.29, 1.03, 0.84, 0.69], final_drive: 4.44,
+                wheel_r: 0.34, cda: 0.68, crr: 0.012, traction: 0.75, gauge_kmh: 360.0,
+            },
+        },
+        EngineSpec {
+            name: "V10 5.2 Sauger",
+            layout: "V10 90°, Hubzapfenversatz",
+            displacement_l: 5.2,
+            firing_order: vec![1, 6, 5, 10, 2, 7, 3, 8, 4, 9],
+            pipe_of: banks(10, |c| usize::from(c > 5)),
+            header_m: vec![0.6; 10],
+            torque: vec![(1000.0, 350.0), (3000.0, 450.0), (5000.0, 520.0), (6500.0, 560.0), (7500.0, 545.0), (8250.0, 520.0), (8700.0, 480.0), (9000.0, 420.0)],
+            idle_rpm: 1000.0,
+            redline_rpm: 8500.0,
+            limiter_rpm: 8700.0,
+            inertia: 0.18,
+            turbo: None,
+            geometry: Geometry { arrangement: Arrangement::V(90.0), bank: banks(10, |c| usize::from(c > 5)), bore_mm: 84.5, stroke_mm: 92.8, valves_per_cyl: 4, pushrods: false, diesel: false },
+            sound: Sound {
+                pulse_deg: 15.0, roughness: 0.22, pipes: vec![2.0, 2.1], reflect: -0.5, muffler_hz: 2400.0,
+                body_hz: 150.0, body_gain: 0.45, clatter: 0.05, pops: 0.5, volume: 1.15, stereo: 0.45, whine: 0.7,
+            },
+            car: Car {
+                name: "Supersportwagen", mass: 1560.0, gears: vec![3.13, 2.59, 1.96, 1.55, 1.24, 1.0, 0.79], final_drive: 3.45,
+                wheel_r: 0.345, cda: 0.75, crr: 0.012, traction: 1.0, gauge_kmh: 360.0,
+            },
+        },
+        EngineSpec {
+            name: "V12 6.5 Sauger",
+            layout: "V12 60°",
+            displacement_l: 6.5,
+            firing_order: vec![1, 7, 5, 11, 3, 9, 6, 12, 2, 8, 4, 10],
+            pipe_of: banks(12, |c| usize::from(c > 6)),
+            header_m: vec![0.6; 12],
+            torque: vec![(1000.0, 450.0), (3000.0, 560.0), (5500.0, 690.0), (6750.0, 720.0), (7500.0, 700.0), (8500.0, 640.0), (9000.0, 580.0), (9300.0, 500.0)],
+            idle_rpm: 950.0,
+            redline_rpm: 8700.0,
+            limiter_rpm: 9000.0,
+            inertia: 0.22,
+            turbo: None,
+            geometry: Geometry { arrangement: Arrangement::V(60.0), bank: banks(12, |c| usize::from(c > 6)), bore_mm: 95.0, stroke_mm: 76.4, valves_per_cyl: 4, pushrods: false, diesel: false },
+            sound: Sound {
+                pulse_deg: 13.0, roughness: 0.2, pipes: vec![2.2, 2.3], reflect: -0.5, muffler_hz: 2800.0,
+                body_hz: 170.0, body_gain: 0.35, clatter: 0.04, pops: 0.45, volume: 1.2, stereo: 0.4, whine: 0.7,
+            },
+            car: Car {
+                name: "Hypercar", mass: 1550.0, gears: vec![3.09, 2.18, 1.63, 1.29, 1.03, 0.84, 0.69], final_drive: 3.73,
+                wheel_r: 0.35, cda: 0.72, crr: 0.012, traction: 0.95, gauge_kmh: 360.0,
+            },
+        },
+    ]
+}

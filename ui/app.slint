@@ -1,0 +1,1970 @@
+export struct EngineEntry {
+    name: string,
+    sub: string,
+}
+
+global Theme {
+    // 0 = intact, 1 = fully charred after an engine explosion.
+    in-out property <float> burn;
+    out property <color> bg: #0d1016.mix(#0a0705, 1 - 0.8 * self.burn);
+    out property <color> card: #161a22.mix(#15100c, 1 - 0.85 * self.burn);
+    out property <color> card-hi: #1e2330.mix(#211811, 1 - 0.85 * self.burn);
+    out property <color> track: #272d3b.mix(#2a1f17, 1 - 0.85 * self.burn);
+    out property <color> border: #ffffff10.mix(#ff6a2030, 1 - self.burn);
+    out property <color> text: #e9edf5.mix(#b8a998, 1 - 0.7 * self.burn);
+    out property <color> muted: #8b93a7.mix(#6e6156, 1 - 0.8 * self.burn);
+    out property <color> accent: #ff9f1c;
+    out property <color> speed: #3cc8f0.mix(#6f8b8f, 1 - 0.6 * self.burn);
+    out property <color> red: #ff4d5a;
+    out property <color> green: #3ddc84;
+    out property <color> yellow: #ffd23f;
+}
+
+component Card inherits Rectangle {
+    background: Theme.card;
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: Theme.border;
+}
+
+component Caption inherits Text {
+    color: Theme.muted;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+}
+
+component KeyCap inherits Rectangle {
+    in property <string> label;
+    height: 24px;
+    width: max(26px, t.preferred-width + 14px);
+    border-radius: 6px;
+    background: Theme.card-hi;
+    border-width: 1px;
+    border-color: #ffffff22;
+    t := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.label;
+        color: Theme.text;
+        font-size: 12px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component Gauge inherits Rectangle {
+    in property <float> value;
+    in property <float> max-value: 8000;
+    in property <float> red-from: 1000000;
+    in property <float> crit-from: 1000000;
+    in property <float> label-step: 1000;
+    in property <float> label-div: 1000;
+    in property <int> minor-per-label: 4;
+    in property <string> readout;
+    in property <string> unit;
+    in property <color> accent: Theme.accent;
+    in property <bool> alert;
+
+    property <float> start: 135;
+    property <float> sweep: 270;
+    property <float> frac: clamp(root.value / root.max-value, 0, 1);
+    property <float> red-frac: clamp(root.red-from / root.max-value, 0, 1);
+    property <float> crit-frac: clamp(root.crit-from / root.max-value, 0, 1);
+    property <length> size: min(root.width, root.height);
+    property <float> k: root.size / 200px;
+    property <angle> needle: (root.start + root.frac * root.sweep) * 1deg;
+    property <int> minor-count: round(root.max-value / root.label-step * root.minor-per-label);
+    property <int> label-count: round(root.max-value / root.label-step);
+    property <color> live: root.alert ? Theme.red : root.accent;
+
+    dial := Rectangle {
+        width: root.size;
+        height: root.size;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+
+        // Track
+        Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 200;
+            viewbox-height: 200;
+            stroke: Theme.track;
+            stroke-width: 10px * root.k;
+            MoveTo {
+                x: 100 + 88 * Math.cos(135deg);
+                y: 100 + 88 * Math.sin(135deg);
+            }
+
+            ArcTo {
+                x: 100 + 88 * Math.cos(45deg);
+                y: 100 + 88 * Math.sin(45deg);
+                radius-x: 88;
+                radius-y: 88;
+                large-arc: true;
+                sweep: true;
+            }
+        }
+
+        // Red zone
+        Path {
+            visible: root.red-frac < 1;
+            width: 100%;
+            height: 100%;
+            viewbox-width: 200;
+            viewbox-height: 200;
+            stroke: Theme.red.with-alpha(0.35);
+            stroke-width: 10px * root.k;
+            MoveTo {
+                x: 100 + 88 * Math.cos((root.start + root.red-frac * root.sweep) * 1deg);
+                y: 100 + 88 * Math.sin((root.start + root.red-frac * root.sweep) * 1deg);
+            }
+
+            ArcTo {
+                x: 100 + 88 * Math.cos(45deg);
+                y: 100 + 88 * Math.sin(45deg);
+                radius-x: 88;
+                radius-y: 88;
+                large-arc: (1 - root.red-frac) * root.sweep > 180;
+                sweep: true;
+            }
+        }
+
+        // Critical zone: the engine does not survive this.
+        Path {
+            visible: root.crit-frac < 1;
+            width: 100%;
+            height: 100%;
+            viewbox-width: 200;
+            viewbox-height: 200;
+            stroke: Theme.red;
+            stroke-width: 10px * root.k;
+            MoveTo {
+                x: 100 + 88 * Math.cos((root.start + root.crit-frac * root.sweep) * 1deg);
+                y: 100 + 88 * Math.sin((root.start + root.crit-frac * root.sweep) * 1deg);
+            }
+
+            ArcTo {
+                x: 100 + 88 * Math.cos(45deg);
+                y: 100 + 88 * Math.sin(45deg);
+                radius-x: 88;
+                radius-y: 88;
+                large-arc: (1 - root.crit-frac) * root.sweep > 180;
+                sweep: true;
+            }
+        }
+
+        // Value
+        Path {
+            visible: root.frac > 0.003;
+            width: 100%;
+            height: 100%;
+            viewbox-width: 200;
+            viewbox-height: 200;
+            stroke: root.live;
+            stroke-width: 10px * root.k;
+            MoveTo {
+                x: 100 + 88 * Math.cos(135deg);
+                y: 100 + 88 * Math.sin(135deg);
+            }
+
+            ArcTo {
+                x: 100 + 88 * Math.cos(root.needle);
+                y: 100 + 88 * Math.sin(root.needle);
+                radius-x: 88;
+                radius-y: 88;
+                large-arc: root.frac * root.sweep > 180;
+                sweep: true;
+            }
+        }
+
+        // Ticks
+        for i in root.minor-count + 1: tick := Path {
+            property <angle> a: (root.start + i / root.minor-count * root.sweep) * 1deg;
+            property <bool> major: Math.mod(i, root.minor-per-label) == 0;
+            property <float> inner: self.major ? 69 : 74;
+            width: 100%;
+            height: 100%;
+            viewbox-width: 200;
+            viewbox-height: 200;
+            stroke: i / root.minor-count >= root.red-frac - 0.0001 ? Theme.red : self.major ? Theme.text : Theme.muted;
+            stroke-width: (self.major ? 2.2px : 1.2px) * root.k;
+            MoveTo {
+                x: 100 + tick.inner * Math.cos(tick.a);
+                y: 100 + tick.inner * Math.sin(tick.a);
+            }
+
+            LineTo {
+                x: 100 + 79 * Math.cos(tick.a);
+                y: 100 + 79 * Math.sin(tick.a);
+            }
+        }
+
+        // Labels
+        for i in root.label-count + 1: Text {
+            property <angle> a: (root.start + i / root.label-count * root.sweep) * 1deg;
+            width: 30px * root.k;
+            height: 14px * root.k;
+            x: (100 + 58 * Math.cos(self.a)) * root.k * 1px - self.width / 2;
+            y: (100 + 58 * Math.sin(self.a)) * root.k * 1px - self.height / 2;
+            text: round(i * root.label-step / root.label-div);
+            color: i * root.label-step >= root.red-from ? Theme.red : Theme.muted;
+            font-size: 10px * root.k;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        // Needle
+        Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 200;
+            viewbox-height: 200;
+            stroke: root.live;
+            stroke-width: 3.5px * root.k;
+            MoveTo {
+                x: 100 - 12 * Math.cos(root.needle);
+                y: 100 - 12 * Math.sin(root.needle);
+            }
+
+            LineTo {
+                x: 100 + 82 * Math.cos(root.needle);
+                y: 100 + 82 * Math.sin(root.needle);
+            }
+        }
+
+        Rectangle {
+            width: 14px * root.k;
+            height: self.width;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: self.width / 2;
+            background: Theme.card-hi;
+            border-width: 3px * root.k;
+            border-color: root.live;
+        }
+
+        Text {
+            x: 0;
+            y: 128 * root.k * 1px;
+            width: parent.width;
+            text: root.readout;
+            color: Theme.text;
+            font-size: 24px * root.k;
+            font-weight: 800;
+            horizontal-alignment: center;
+        }
+
+        Text {
+            x: 0;
+            y: 160 * root.k * 1px;
+            width: parent.width;
+            text: root.unit;
+            color: Theme.muted;
+            font-size: 8.5px * root.k;
+            font-weight: 600;
+            letter-spacing: 1px;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+component PedalBar inherits VerticalLayout {
+    in property <float> value;
+    in property <string> label;
+    in property <string> key;
+    in property <color> color;
+    spacing: 8px;
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 40px;
+            min-height: 90px;
+            border-radius: 12px;
+            background: Theme.track;
+            clip: true;
+            Rectangle {
+                x: 0;
+                width: parent.width;
+                height: parent.height * clamp(root.value, 0, 1);
+                y: parent.height - self.height;
+                border-radius: 12px;
+                background: root.color;
+            }
+        }
+    }
+
+    Text {
+        text: root.label;
+        color: Theme.text;
+        font-size: 12px;
+        horizontal-alignment: center;
+    }
+
+    HorizontalLayout {
+        alignment: center;
+        KeyCap {
+            label: root.key;
+        }
+    }
+}
+
+component StatusPill inherits Rectangle {
+    in property <int> state;
+    property <color> c: root.state == 2 ? Theme.green : root.state == 1 ? Theme.yellow : root.state >= 3 ? Theme.red : Theme.muted;
+    property <string> label: root.state == 2 ? "Läuft" : root.state == 1 ? "Startet …" : root.state == 3 ? "Abgewürgt" : root.state == 4 ? "Motorschaden" : "Aus";
+    height: 36px;
+    border-radius: 18px;
+    background: root.c.with-alpha(0.13);
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 8px;
+        spacing: 10px;
+        alignment: center;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 9px;
+                height: 9px;
+                border-radius: 4.5px;
+                background: root.c;
+            }
+        }
+
+        Text {
+            text: root.label;
+            color: root.c;
+            font-size: 13px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            KeyCap {
+                label: root.state == 4 ? "R" : "E";
+            }
+        }
+    }
+}
+
+component VolumeSlider inherits Rectangle {
+    in-out property <float> value: 0.7;
+    callback changed(float);
+    width: 170px;
+    height: 36px;
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: stretch;
+        Path {
+            width: 18px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 18;
+            viewbox-height: 18;
+            fill: Theme.muted;
+            commands: "M 2 6.5 L 6 6.5 L 11 2.5 L 11 15.5 L 6 11.5 L 2 11.5 Z M 13 6 Q 15 9 13 12 L 14 12.8 Q 16.6 9 14 5.2 Z";
+        }
+
+        track := Rectangle {
+            horizontal-stretch: 1;
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.track;
+            }
+
+            Rectangle {
+                x: 0;
+                y: (parent.height - self.height) / 2;
+                width: parent.width * root.value;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.accent;
+            }
+
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                x: parent.width * root.value - self.width / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: 8px;
+                background: Theme.text;
+            }
+
+            TouchArea {
+                mouse-cursor: pointer;
+                pointer-event(ev) => {
+                    if (ev.kind == PointerEventKind.down) {
+                        root.value = clamp(self.mouse-x / self.width, 0, 1);
+                        root.changed(root.value);
+                    }
+                }
+                moved => {
+                    if (self.pressed) {
+                        root.value = clamp(self.mouse-x / self.width, 0, 1);
+                        root.changed(root.value);
+                    }
+                }
+            }
+        }
+    }
+}
+
+component EnginePicker inherits Rectangle {
+    in property <[EngineEntry]> engines;
+    in-out property <int> current;
+    callback picked(int);
+
+    height: 48px;
+    border-radius: 14px;
+    background: ta.has-hover ? Theme.card-hi : Theme.card;
+    border-width: 1px;
+    border-color: Theme.border;
+    animate background { duration: 120ms; }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 14px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Text {
+                text: root.engines[root.current].name;
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 700;
+            }
+
+            Text {
+                text: root.engines[root.current].sub;
+                color: Theme.muted;
+                font-size: 11px;
+            }
+        }
+
+        Path {
+            width: 12px;
+            height: 8px;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 12;
+            viewbox-height: 8;
+            stroke: Theme.muted;
+            stroke-width: 2px;
+            commands: "M 1 1 L 6 6 L 11 1";
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            popup.show();
+        }
+    }
+
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 6px;
+        width: root.width;
+        height: root.engines.length * 50px + 12px;
+        Rectangle {
+            background: Theme.card-hi;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000090;
+            drop-shadow-offset-y: 6px;
+            VerticalLayout {
+                padding: 6px;
+                for e[i] in root.engines: Rectangle {
+                    height: 50px;
+                    border-radius: 10px;
+                    background: i == root.current ? Theme.accent.with-alpha(0.14) : row.has-hover ? Theme.track : transparent;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 10px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 4px;
+                                height: 22px;
+                                border-radius: 2px;
+                                background: i == root.current ? Theme.accent : transparent;
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            Text {
+                                text: e.name;
+                                color: i == root.current ? Theme.accent : Theme.text;
+                                font-size: 13px;
+                                font-weight: 700;
+                            }
+
+                            Text {
+                                text: e.sub;
+                                color: Theme.muted;
+                                font-size: 11px;
+                            }
+                        }
+                    }
+
+                    row := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.current = i;
+                            root.picked(i);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Switch inherits Rectangle {
+    in-out property <bool> on;
+    callback toggled();
+    width: 42px;
+    height: 24px;
+    border-radius: 12px;
+    background: root.on ? Theme.accent : Theme.track;
+    animate background { duration: 120ms; }
+    Rectangle {
+        width: 18px;
+        height: 18px;
+        x: root.on ? parent.width - self.width - 3px : 3px;
+        y: 3px;
+        border-radius: 9px;
+        background: #ffffff;
+        animate x { duration: 120ms; }
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.on = !root.on;
+            root.toggled();
+        }
+    }
+}
+
+component Segmented inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> selected;
+    callback picked(int);
+    height: 32px;
+    border-radius: 10px;
+    background: Theme.track;
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 3px;
+        for o[i] in root.options: Rectangle {
+            border-radius: 8px;
+            background: i == root.selected ? Theme.accent : seg.has-hover ? Theme.card-hi : transparent;
+            Text {
+                width: parent.width;
+                height: parent.height;
+                text: o;
+                color: i == root.selected ? #1a1206 : Theme.text;
+                font-size: 12px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            seg := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.selected = i;
+                    root.picked(i);
+                }
+            }
+        }
+    }
+}
+
+component OptionRow inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> desc;
+    spacing: 12px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 2px;
+        alignment: center;
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 700;
+        }
+
+        Text {
+            text: root.desc;
+            color: Theme.muted;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        @children
+    }
+}
+
+component StepKey inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 24px;
+    width: 26px;
+    border-radius: 6px;
+    background: ta.has-hover && root.enabled ? Theme.track : Theme.card-hi;
+    border-width: 1px;
+    border-color: #ffffff22;
+    opacity: root.enabled ? 1 : 0.35;
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.label;
+        color: Theme.text;
+        font-size: 13px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+// Slow motion: step 0 is real time, higher steps are slower.
+component TimeControl inherits Rectangle {
+    in-out property <int> step;
+    callback edited();
+    property <[string]> labels: ["Echtzeit", "Zeitlupe 1/2", "Zeitlupe 1/5", "Zeitlupe 1/10", "Zeitlupe 1/20", "Zeitlupe 1/50", "Zeitlupe 1/100"];
+    property <bool> slow: root.step > 0;
+
+    height: 36px;
+    width: row.preferred-width;
+    border-radius: 18px;
+    background: root.slow ? Theme.speed.with-alpha(0.15) : Theme.card;
+    border-width: 1px;
+    border-color: root.slow ? Theme.speed.with-alpha(0.5) : Theme.border;
+    animate background, border-color { duration: 150ms; }
+
+    row := HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            StepKey {
+                label: ",";
+                enabled: root.step < root.labels.length - 1;
+                clicked => {
+                    root.step += 1;
+                    root.edited();
+                }
+            }
+        }
+
+        Path {
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            stroke: root.slow ? Theme.speed : Theme.muted;
+            stroke-width: 1.6px;
+            commands: "M 8 1.5 A 6.5 6.5 0 1 1 7.99 1.5 Z M 8 4.5 L 8 8 L 10.5 9.5";
+        }
+
+        Text {
+            width: 104px;
+            text: root.labels[root.step];
+            color: root.slow ? Theme.speed : Theme.text;
+            font-size: 13px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            StepKey {
+                label: ".";
+                enabled: root.step > 0;
+                clicked => {
+                    root.step -= 1;
+                    root.edited();
+                }
+            }
+        }
+    }
+}
+
+component OptionsButton inherits Rectangle {
+    in-out property <bool> pops;
+    in-out property <bool> limiter;
+    in-out property <int> turbo-sound;
+    in property <bool> has-turbo;
+    in-out property <float> volume;
+    callback edited();
+    callback volume-edited(float);
+
+    height: 36px;
+    width: row.preferred-width;
+    border-radius: 18px;
+    background: ta.has-hover ? Theme.card-hi : Theme.card;
+    border-width: 1px;
+    border-color: Theme.border;
+    animate background { duration: 120ms; }
+
+    row := HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 16px;
+        spacing: 8px;
+        Path {
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            stroke: Theme.muted;
+            stroke-width: 1.6px;
+            commands: "M 1 4 L 15 4 M 1 12 L 15 12 M 5 1.5 L 5 6.5 M 11 9.5 L 11 14.5";
+        }
+
+        Text {
+            text: "Optionen";
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            popup.show();
+        }
+    }
+
+    popup := PopupWindow {
+        close-policy: close-on-click-outside;
+        x: root.width - self.width;
+        y: root.height + 8px;
+        width: 340px;
+        height: 312px;
+        Rectangle {
+            background: Theme.card-hi;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000090;
+            drop-shadow-offset-y: 6px;
+            VerticalLayout {
+                padding: 18px;
+                spacing: 16px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "Lautstärke";
+                        color: Theme.text;
+                        font-size: 13px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+
+                    VolumeSlider {
+                        value <=> root.volume;
+                        changed(v) => {
+                            root.volume-edited(v);
+                        }
+                    }
+                }
+
+                OptionRow {
+                    title: "Schubknallen";
+                    desc: "Knallen und Knistern im Auspuff beim Gaswegnehmen und am Begrenzer";
+                    Switch {
+                        on <=> root.pops;
+                        toggled => {
+                            root.edited();
+                        }
+                    }
+                }
+
+                OptionRow {
+                    title: "Drehzahlbegrenzer";
+                    desc: "Ohne Begrenzer kann der Motor überdrehen und platzen";
+                    Switch {
+                        on <=> root.limiter;
+                        toggled => {
+                            root.edited();
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        spacing: 2px;
+                        Text {
+                            text: "Turbo-Geräusch";
+                            color: Theme.text;
+                            font-size: 13px;
+                            font-weight: 700;
+                        }
+
+                        Text {
+                            text: root.has-turbo ? "Pfeifen, und was beim Gaswegnehmen passiert" : "Wirkt nur bei Turbomotoren";
+                            color: Theme.muted;
+                            font-size: 11px;
+                        }
+                    }
+
+                    Segmented {
+                        options: ["Aus", "Pssh", "Stututu"];
+                        selected <=> root.turbo-sound;
+                        picked => {
+                            root.edited();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Engine explosion and the charred state it leaves behind.
+component Explosion inherits Rectangle {
+    // Seconds since the explosion.
+    in property <float> t;
+    in property <float> burn;
+    in property <length> cx;
+    in property <length> cy;
+    // Simulation clock in seconds; slows down with slow motion.
+    in property <float> clock;
+    callback repair();
+
+    property <float> grow: 1 - Math.pow(0.001, root.t);
+    property <float> fire-fade: root.t < 0.45 ? 1 : max(0, 1 - (root.t - 0.45) / 1.1);
+    property <float> now: root.clock;
+
+    // Soot
+    for b in [
+        { x: 0.5, y: 0.47, s: 980 },
+        { x: 0.2, y: 0.5, s: 560 },
+        { x: 0.8, y: 0.55, s: 520 },
+        { x: 0.42, y: 0.92, s: 640 },
+        { x: 0.3, y: 0.12, s: 420 },
+        { x: 0.74, y: 0.15, s: 380 },
+        { x: 0.95, y: 0.85, s: 360 },
+        { x: 0.04, y: 0.8, s: 380 },
+    ]: Rectangle {
+        width: b.s * 1px;
+        height: b.s * 0.8px;
+        x: root.width * b.x - self.width / 2;
+        y: root.height * b.y - self.height / 2;
+        background: @radial-gradient(circle, #050302e0 0%, #07040290 35%, #08050300 70%);
+        opacity: root.burn;
+    }
+
+    // Cracked glass
+    Path {
+        width: 600px;
+        height: 600px;
+        x: root.cx - 299px;
+        y: root.cy - 299px;
+        viewbox-width: 400;
+        viewbox-height: 400;
+        stroke: #00000099;
+        stroke-width: 2.2px;
+        opacity: root.burn;
+        commands: "M 234.7 197.6 L 247.0 200.6 L 259.5 210.7 M 257.5 197.7 L 270.3 199.7 L 282.1 204.9 M 294.9 195.7 L 300.0 186.6 L 310.1 179.3 M 204.9 199.7 L 219.9 198.9 L 234.7 197.6 L 257.5 197.7 L 279.5 196.1 L 294.9 195.7 L 313.3 195.5 L 331.5 204.7 L 348.9 193.5 L 375.2 202.1 M 297.0 287.6 L 303.9 310.3 L 307.4 336.2 M 314.4 289.1 L 325.9 291.8 L 338.3 296.0 M 203.7 202.9 L 225.0 215.3 L 232.5 229.4 L 245.4 247.7 L 268.0 258.4 L 276.8 278.7 L 297.0 287.6 L 314.4 289.1 L 341.0 287.5 M 233.6 237.1 L 244.1 241.8 L 257.4 244.7 M 203.1 203.7 L 215.4 221.6 L 233.6 237.1 L 242.4 248.1 L 243.5 274.3 L 265.0 285.4 L 263.7 304.1 L 282.0 323.6 L 324.5 312.6 M 207.2 219.4 L 225.7 230.4 L 237.3 238.1 M 218.7 259.5 L 210.6 271.2 L 199.4 284.9 M 214.1 278.8 L 227.9 299.5 L 246.1 320.8 M 223.8 295.3 L 214.2 315.2 L 206.2 337.3 M 257.5 333.9 L 253.8 345.6 L 246.2 354.7 M 201.3 204.2 L 207.2 219.4 L 209.8 238.7 L 218.7 259.5 L 214.1 278.8 L 223.8 295.3 L 230.6 317.2 L 257.5 333.9 M 186.4 276.7 L 197.3 295.3 L 210.6 316.7 M 161.2 293.1 L 142.0 300.0 L 125.3 308.2 M 177.4 360.5 L 170.7 372.3 L 162.7 379.0 M 174.1 381.9 L 184.4 406.3 L 197.9 425.4 M 198.5 205.3 L 191.7 231.9 L 174.2 255.0 L 186.4 276.7 L 161.2 293.1 L 145.8 313.9 L 138.6 332.1 L 177.4 360.5 L 174.1 381.9 M 127.7 276.9 L 110.9 276.1 L 89.0 279.0 M 196.1 204.2 L 182.9 222.1 L 165.8 227.4 L 155.0 245.8 L 134.3 252.5 L 127.7 276.9 L 132.7 300.8 L 103.8 305.3 M 166.7 198.2 L 153.4 188.5 L 139.5 177.4 M 69.1 224.0 L 46.2 213.9 L 27.2 199.1 M 41.1 187.3 L 29.7 197.9 L 11.6 205.3 M 195.7 200.4 L 181.6 204.4 L 166.7 198.2 L 146.1 196.2 L 119.9 194.3 L 98.1 192.7 L 84.9 226.3 L 69.1 224.0 L 41.1 187.3 M 176.8 192.1 L 169.1 185.0 L 162.9 173.5 M 133.2 189.0 L 121.3 196.3 L 112.6 198.4 M 92.9 189.2 L 86.5 195.3 L 79.0 197.0 M 194.1 198.5 L 176.8 192.1 L 150.9 182.0 L 133.2 189.0 L 122.7 167.4 L 92.9 189.2 L 66.9 187.7 L 48.8 170.9 M 181.2 180.6 L 172.5 177.9 L 160.6 171.9 M 165.4 136.3 L 146.0 129.3 L 132.5 119.4 M 196.5 195.6 L 181.2 180.6 L 172.8 161.4 L 165.4 136.3 L 136.9 125.1 L 119.1 106.5 L 129.2 70.9 M 192.2 173.2 L 182.9 157.7 L 167.0 144.1 M 188.9 131.3 L 177.3 121.4 L 171.3 108.2 M 171.3 76.6 L 154.7 59.8 L 140.1 40.7 M 198.1 192.0 L 192.2 173.2 L 189.3 154.0 L 188.9 131.3 L 194.6 113.1 L 157.8 102.7 L 171.3 76.6 L 144.7 61.1 L 139.2 35.4 M 201.8 192.6 L 207.3 169.2 L 205.8 146.0 L 218.6 123.9 L 223.9 100.7 L 232.5 77.5 L 241.9 65.4 L 264.0 48.1 L 212.5 20.4 M 282.2 132.1 L 297.7 132.1 L 315.5 131.6 M 277.0 95.7 L 297.6 87.3 L 317.0 81.6 M 294.4 74.3 L 310.3 66.9 L 323.6 63.0 M 204.4 195.6 L 212.1 182.9 L 224.8 170.7 L 243.2 168.7 L 249.1 152.0 L 269.9 144.4 L 282.2 132.1 L 277.0 95.7 L 294.4 74.3 M 262.0 170.6 L 276.7 153.7 L 290.4 139.7 M 282.0 151.9 L 297.9 153.7 L 309.6 155.9 M 291.6 130.7 L 314.9 122.4 L 338.9 118.9 M 208.1 194.4 L 219.6 186.0 L 242.0 169.9 L 262.0 170.6 L 282.0 151.9 L 291.6 130.7 L 310.1 111.1 L 346.7 133.8 L 345.5 94.0 L 342.9 67.7 M 243.1 197.0 L 235.1 211.0 L 227.3 221.9 M 226.8 221.4 L 228.5 228.0 L 223.3 228.1 M 160.6 190.0 L 167.3 178.9 L 179.6 174.6 M 174.4 168.0 L 183.3 165.6 L 191.0 161.3 M 190.2 158.0 L 200.1 162.0 L 207.8 167.4 M 208.3 165.4 L 221.0 162.5 L 229.0 171.2 M 228.3 171.9 L 229.5 175.5 L 229.3 179.8 M 228.0 180.7 L 229.3 189.7 L 233.9 197.6 M 267.6 254.2 L 268.3 267.1 L 260.6 273.0 M 254.7 265.9 L 238.9 272.1 L 225.2 282.6 M 224.8 281.4 L 200.9 283.6 L 176.5 283.6 M 174.4 291.1 L 154.6 281.1 L 136.8 268.3 M 138.7 266.3 L 121.2 238.7 L 111.8 207.8 M 113.0 207.7 L 112.5 193.0 L 107.3 176.5 M 111.2 177.5 L 124.2 151.2 L 141.0 126.3 M 145.6 132.1 L 161.8 121.4 L 179.8 113.5 M 269.5 152.1 L 287.2 169.4 L 292.3 193.5";
+    }
+
+    Path {
+        width: 600px;
+        height: 600px;
+        x: root.cx - 300px;
+        y: root.cy - 300px;
+        viewbox-width: 400;
+        viewbox-height: 400;
+        stroke: #ffffff66;
+        stroke-width: 1.2px;
+        opacity: root.burn;
+        commands: "M 234.7 197.6 L 247.0 200.6 L 259.5 210.7 M 257.5 197.7 L 270.3 199.7 L 282.1 204.9 M 294.9 195.7 L 300.0 186.6 L 310.1 179.3 M 204.9 199.7 L 219.9 198.9 L 234.7 197.6 L 257.5 197.7 L 279.5 196.1 L 294.9 195.7 L 313.3 195.5 L 331.5 204.7 L 348.9 193.5 L 375.2 202.1 M 297.0 287.6 L 303.9 310.3 L 307.4 336.2 M 314.4 289.1 L 325.9 291.8 L 338.3 296.0 M 203.7 202.9 L 225.0 215.3 L 232.5 229.4 L 245.4 247.7 L 268.0 258.4 L 276.8 278.7 L 297.0 287.6 L 314.4 289.1 L 341.0 287.5 M 233.6 237.1 L 244.1 241.8 L 257.4 244.7 M 203.1 203.7 L 215.4 221.6 L 233.6 237.1 L 242.4 248.1 L 243.5 274.3 L 265.0 285.4 L 263.7 304.1 L 282.0 323.6 L 324.5 312.6 M 207.2 219.4 L 225.7 230.4 L 237.3 238.1 M 218.7 259.5 L 210.6 271.2 L 199.4 284.9 M 214.1 278.8 L 227.9 299.5 L 246.1 320.8 M 223.8 295.3 L 214.2 315.2 L 206.2 337.3 M 257.5 333.9 L 253.8 345.6 L 246.2 354.7 M 201.3 204.2 L 207.2 219.4 L 209.8 238.7 L 218.7 259.5 L 214.1 278.8 L 223.8 295.3 L 230.6 317.2 L 257.5 333.9 M 186.4 276.7 L 197.3 295.3 L 210.6 316.7 M 161.2 293.1 L 142.0 300.0 L 125.3 308.2 M 177.4 360.5 L 170.7 372.3 L 162.7 379.0 M 174.1 381.9 L 184.4 406.3 L 197.9 425.4 M 198.5 205.3 L 191.7 231.9 L 174.2 255.0 L 186.4 276.7 L 161.2 293.1 L 145.8 313.9 L 138.6 332.1 L 177.4 360.5 L 174.1 381.9 M 127.7 276.9 L 110.9 276.1 L 89.0 279.0 M 196.1 204.2 L 182.9 222.1 L 165.8 227.4 L 155.0 245.8 L 134.3 252.5 L 127.7 276.9 L 132.7 300.8 L 103.8 305.3 M 166.7 198.2 L 153.4 188.5 L 139.5 177.4 M 69.1 224.0 L 46.2 213.9 L 27.2 199.1 M 41.1 187.3 L 29.7 197.9 L 11.6 205.3 M 195.7 200.4 L 181.6 204.4 L 166.7 198.2 L 146.1 196.2 L 119.9 194.3 L 98.1 192.7 L 84.9 226.3 L 69.1 224.0 L 41.1 187.3 M 176.8 192.1 L 169.1 185.0 L 162.9 173.5 M 133.2 189.0 L 121.3 196.3 L 112.6 198.4 M 92.9 189.2 L 86.5 195.3 L 79.0 197.0 M 194.1 198.5 L 176.8 192.1 L 150.9 182.0 L 133.2 189.0 L 122.7 167.4 L 92.9 189.2 L 66.9 187.7 L 48.8 170.9 M 181.2 180.6 L 172.5 177.9 L 160.6 171.9 M 165.4 136.3 L 146.0 129.3 L 132.5 119.4 M 196.5 195.6 L 181.2 180.6 L 172.8 161.4 L 165.4 136.3 L 136.9 125.1 L 119.1 106.5 L 129.2 70.9 M 192.2 173.2 L 182.9 157.7 L 167.0 144.1 M 188.9 131.3 L 177.3 121.4 L 171.3 108.2 M 171.3 76.6 L 154.7 59.8 L 140.1 40.7 M 198.1 192.0 L 192.2 173.2 L 189.3 154.0 L 188.9 131.3 L 194.6 113.1 L 157.8 102.7 L 171.3 76.6 L 144.7 61.1 L 139.2 35.4 M 201.8 192.6 L 207.3 169.2 L 205.8 146.0 L 218.6 123.9 L 223.9 100.7 L 232.5 77.5 L 241.9 65.4 L 264.0 48.1 L 212.5 20.4 M 282.2 132.1 L 297.7 132.1 L 315.5 131.6 M 277.0 95.7 L 297.6 87.3 L 317.0 81.6 M 294.4 74.3 L 310.3 66.9 L 323.6 63.0 M 204.4 195.6 L 212.1 182.9 L 224.8 170.7 L 243.2 168.7 L 249.1 152.0 L 269.9 144.4 L 282.2 132.1 L 277.0 95.7 L 294.4 74.3 M 262.0 170.6 L 276.7 153.7 L 290.4 139.7 M 282.0 151.9 L 297.9 153.7 L 309.6 155.9 M 291.6 130.7 L 314.9 122.4 L 338.9 118.9 M 208.1 194.4 L 219.6 186.0 L 242.0 169.9 L 262.0 170.6 L 282.0 151.9 L 291.6 130.7 L 310.1 111.1 L 346.7 133.8 L 345.5 94.0 L 342.9 67.7 M 243.1 197.0 L 235.1 211.0 L 227.3 221.9 M 226.8 221.4 L 228.5 228.0 L 223.3 228.1 M 160.6 190.0 L 167.3 178.9 L 179.6 174.6 M 174.4 168.0 L 183.3 165.6 L 191.0 161.3 M 190.2 158.0 L 200.1 162.0 L 207.8 167.4 M 208.3 165.4 L 221.0 162.5 L 229.0 171.2 M 228.3 171.9 L 229.5 175.5 L 229.3 179.8 M 228.0 180.7 L 229.3 189.7 L 233.9 197.6 M 267.6 254.2 L 268.3 267.1 L 260.6 273.0 M 254.7 265.9 L 238.9 272.1 L 225.2 282.6 M 224.8 281.4 L 200.9 283.6 L 176.5 283.6 M 174.4 291.1 L 154.6 281.1 L 136.8 268.3 M 138.7 266.3 L 121.2 238.7 L 111.8 207.8 M 113.0 207.7 L 112.5 193.0 L 107.3 176.5 M 111.2 177.5 L 124.2 151.2 L 141.0 126.3 M 145.6 132.1 L 161.8 121.4 L 179.8 113.5 M 269.5 152.1 L 287.2 169.4 L 292.3 193.5";
+    }
+
+    Path {
+        width: 380px;
+        height: 380px;
+        x: root.width * 0.2 - 190px;
+        y: root.height * 0.5 - 190px;
+        viewbox-width: 400;
+        viewbox-height: 400;
+        stroke: #ffffff55;
+        stroke-width: 1.1px;
+        opacity: root.burn;
+        commands: "M 246.3 201.7 L 266.9 206.8 L 288.2 215.1 M 285.2 205.5 L 303.4 217.2 L 319.9 229.0 M 386.5 211.3 L 406.1 200.5 L 423.0 188.3 M 209.6 201.6 L 224.4 205.0 L 246.3 201.7 L 259.2 213.0 L 285.2 205.5 L 304.6 224.2 L 321.0 219.6 L 343.2 221.8 L 361.1 208.7 L 386.5 211.3 L 409.8 239.3 M 239.8 228.3 L 256.0 222.8 L 267.7 217.0 M 324.7 292.0 L 344.8 294.1 L 361.2 293.1 M 204.1 203.3 L 224.0 214.5 L 239.8 228.3 L 254.4 250.5 L 266.3 274.2 L 291.4 288.6 L 324.7 292.0 M 207.2 228.8 L 220.1 240.9 L 236.7 252.9 M 208.0 278.5 L 204.4 292.3 L 194.2 303.6 M 220.7 315.7 L 230.9 334.2 L 247.8 351.9 M 208.3 379.1 L 192.9 396.7 L 178.9 419.9 M 201.2 207.8 L 207.2 228.8 L 209.7 252.4 L 208.0 278.5 L 226.0 289.6 L 220.7 315.7 L 233.7 341.4 L 198.0 359.7 L 208.3 379.1 M 183.8 216.0 L 185.3 234.9 L 185.3 250.7 M 112.9 323.9 L 101.1 322.3 L 83.4 326.8 M 197.1 204.1 L 183.8 216.0 L 178.2 235.0 L 163.8 258.4 L 141.2 266.3 L 144.8 295.5 L 138.7 309.6 L 112.9 323.9 L 91.6 327.1 M 194.0 202.3 L 178.1 207.7 L 157.2 222.1 L 135.2 228.3 L 110.5 226.8 L 105.1 251.6 L 80.3 264.2 M 180.7 186.0 L 160.4 183.3 L 138.3 186.4 M 195.0 197.1 L 180.7 186.0 L 164.1 180.6 L 145.4 167.7 L 125.6 162.0 L 115.7 132.5 L 96.8 113.9 L 66.7 130.8 L 35.2 138.7 L 36.7 84.6 M 170.7 163.1 L 169.6 148.3 L 164.9 134.3 M 196.2 194.8 L 184.6 180.4 L 170.7 163.1 L 170.8 146.0 L 140.6 136.8 L 146.7 111.4 L 109.6 115.4 L 125.6 79.8 M 229.4 69.8 L 220.9 50.4 L 210.9 37.3 M 201.1 190.4 L 209.2 163.8 L 215.2 148.8 L 208.0 121.7 L 209.2 94.7 L 229.4 69.8 L 205.6 48.9 L 237.6 31.3 M 224.4 190.6 L 233.7 184.3 L 236.5 176.9 M 334.7 143.4 L 349.4 123.9 L 364.3 107.0 M 344.6 83.9 L 347.9 68.9 L 353.8 53.2 M 203.6 198.0 L 224.4 190.6 L 232.5 174.6 L 261.4 177.7 L 271.6 151.5 L 302.5 149.2 L 319.3 145.5 L 334.7 143.4 L 329.1 96.4 L 344.6 83.9 M 227.9 222.6 L 219.5 233.9 L 206.1 239.6 M 176.1 234.1 L 170.0 223.3 L 161.1 214.7 M 163.5 213.8 L 157.6 196.6 L 162.1 178.2 M 167.0 181.0 L 170.0 173.3 L 175.1 166.5 M 176.7 168.6 L 188.5 157.4 L 204.9 157.1 M 234.2 180.8 L 242.1 192.7 L 241.3 207.1 M 213.6 289.1 L 180.3 284.0 L 149.3 272.3 M 145.0 278.4 L 128.5 255.5 L 112.8 232.9 M 117.3 231.3 L 109.2 192.7 L 118.0 152.8 M 121.5 154.8 L 137.1 144.1 L 148.1 130.2 M 142.8 123.1 L 174.9 106.4 L 210.7 107.3 M 210.4 109.9 L 251.9 121.9 L 279.8 155.0 M 273.7 158.5 L 286.3 185.1 L 293.8 216.1";
+    }
+
+    // Glowing embers
+    for i in 36: Rectangle {
+        property <angle> a: i * 137.5deg;
+        property <float> dist: 50 + Math.mod(i * 61, 330);
+        property <length> sz: (3 + Math.mod(i, 3)) * 1px;
+        width: self.sz;
+        height: self.sz;
+        x: root.cx + Math.cos(self.a) * self.dist * 1px - self.sz / 2;
+        y: root.cy + Math.sin(self.a) * self.dist * 0.7px - self.sz / 2;
+        border-radius: self.sz / 2;
+        background: #ff7a1a;
+        drop-shadow-blur: 7px;
+        drop-shadow-color: #ff4a00;
+        opacity: root.burn * (0.25 + 0.75 * (0.5 + 0.5 * Math.sin((root.now * (90 + Math.mod(i * 17, 140)) + i * 40) * 1deg)));
+    }
+
+    // Smoke still rising from the wreck
+    for i in 7: Rectangle {
+        property <float> ph: Math.mod(root.now * 0.09 + i / 7, 1);
+        property <length> rad: (90 + self.ph * 170) * 1px;
+        width: self.rad * 2;
+        height: self.rad * 2;
+        x: root.cx + (i - 3) * 55px + Math.sin(self.ph * 400deg + i * 50deg) * 30px - self.rad;
+        y: root.cy - self.ph * 430px - self.rad;
+        background: @radial-gradient(circle, #3b3734b0 0%, #3b373450 35%, #3b373400 70%);
+        opacity: root.burn * Math.sin(self.ph * 180deg) * 0.6;
+    }
+
+    // Smoke of the blast
+    for i in 9: Rectangle {
+        property <angle> a: i * 40deg + 10deg;
+        property <length> rad: (70 + root.grow * 150 + root.t * 25) * 1px;
+        visible: root.t < 4.5;
+        width: self.rad * 2;
+        height: self.rad * 2;
+        x: root.cx + Math.cos(self.a) * (30 + root.grow * 170) * 1px - self.rad;
+        y: root.cy + Math.sin(self.a) * (30 + root.grow * 120) * 1px - root.t * 35px - self.rad;
+        background: @radial-gradient(circle, #2b2522e0 0%, #2b252280 40%, #2b252200 70%);
+        opacity: (root.t < 0.15 ? root.t / 0.15 : max(0, 1 - (root.t - 0.15) / 4.2)) * 0.9;
+    }
+
+    // Fireball
+    for f in [
+        { dx: 0, dy: 0, r: 330, k: 1.0 },
+        { dx: -120, dy: 40, r: 220, k: 1.3 },
+        { dx: 130, dy: -10, r: 240, k: 0.9 },
+        { dx: 30, dy: -110, r: 210, k: 1.1 },
+        { dx: -50, dy: 100, r: 190, k: 1.4 },
+    ]: Rectangle {
+        property <length> rad: f.r * 1px * (1 - Math.pow(0.001, root.t * f.k)) + 1px;
+        visible: root.t < 1.6;
+        width: self.rad * 2;
+        height: self.rad * 2;
+        x: root.cx + f.dx * root.grow * 1px - self.rad;
+        y: root.cy + f.dy * root.grow * 1px - root.t * 50px - self.rad;
+        background: @radial-gradient(circle, #fffbe8 0%, #ffd34d 18%, #ff8a1a 38%, #e0401aa0 55%, #6a1a0a00 71%);
+        opacity: root.fire-fade;
+    }
+
+    // Shock wave
+    Rectangle {
+        property <length> rad: 40px + root.t * 1500px;
+        visible: root.t < 0.55;
+        width: self.rad * 2;
+        height: self.rad * 2;
+        x: root.cx - self.rad;
+        y: root.cy - self.rad;
+        border-radius: self.rad;
+        border-width: max(0px, 9px * (1 - root.t / 0.55));
+        border-color: #ffe6b0;
+        opacity: max(0, 1 - root.t / 0.55);
+    }
+
+    // Debris
+    for i in 30: Rectangle {
+        property <angle> a: (i * 12 + Math.mod(i * 37, 11)) * 1deg;
+        property <float> v: 380 + Math.mod(i * 53, 7) * 120;
+        property <length> sz: (5 + Math.mod(i * 7, 5) * 2) * 1px;
+        property <float> hot: clamp(1 - root.t * 0.9, 0, 1);
+        visible: root.t < 3;
+        width: self.sz;
+        height: self.sz * 0.7;
+        x: root.cx + Math.cos(self.a) * self.v * root.t * 1px - self.sz / 2;
+        y: root.cy + (Math.sin(self.a) * self.v * root.t + 450 * root.t * root.t) * 1px - self.sz / 2;
+        border-radius: 2px;
+        background: #ffd27a.mix(#2a1f19, self.hot);
+        drop-shadow-blur: self.hot * 8px;
+        drop-shadow-color: #ff6a00;
+        opacity: clamp(1.5 - root.t * 0.5, 0, 1);
+    }
+
+    // Sparks
+    for i in 40: Rectangle {
+        property <angle> a: (i * 9 + Math.mod(i * 23, 7)) * 1deg;
+        property <float> v: 900 + Math.mod(i * 29, 9) * 90;
+        visible: root.t < 0.9;
+        width: 3px;
+        height: 3px;
+        x: root.cx + Math.cos(self.a) * self.v * root.t * 1px;
+        y: root.cy + (Math.sin(self.a) * self.v * root.t + 700 * root.t * root.t) * 1px;
+        border-radius: 1.5px;
+        background: #fff2b0;
+        opacity: max(0, 1 - root.t / 0.9);
+    }
+
+    // Flash
+    Rectangle {
+        visible: root.t < 0.5;
+        background: #fff1d0;
+        opacity: root.t < 0.05 ? 0.95 : max(0, 0.95 - (root.t - 0.05) * 2.4);
+    }
+
+    // New engine
+    Rectangle {
+        visible: root.t > 1.6;
+        width: 290px;
+        height: 48px;
+        x: (root.width - self.width) / 2;
+        y: root.height - 220px;
+        border-radius: 24px;
+        background: btn.has-hover ? #ffb347 : Theme.accent;
+        drop-shadow-blur: 20px;
+        drop-shadow-color: #00000090;
+        opacity: clamp((root.t - 1.6) / 0.4, 0, 1);
+        HorizontalLayout {
+            alignment: center;
+            spacing: 10px;
+            Text {
+                text: "Neuen Motor einbauen";
+                color: #1a1206;
+                font-size: 14px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                KeyCap {
+                    label: "R";
+                }
+            }
+        }
+
+        btn := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.repair();
+            }
+        }
+    }
+}
+
+// Placeholder for the 3D engine, with a compact driving HUD on top.
+component MotorView inherits Rectangle {
+    in property <string> engine-name;
+    in property <string> layout;
+    in property <float> rpm;
+    in property <float> redline-rpm;
+    in property <float> critical-rpm;
+    in property <float> gauge-max-rpm;
+    in property <float> speed;
+    in property <string> gear;
+    in property <float> throttle;
+    in property <float> clutch;
+    in property <float> brake;
+    in property <float> shift-frac;
+    in property <bool> limiter-blink;
+    // Rendered engine, or a placeholder with `note` when 3D is unavailable.
+    in property <image> scene;
+    in property <bool> has-3d;
+    in property <string> note;
+    callback orbit(dx: float, dy: float);
+    callback zoom(delta: float);
+    callback reset-view();
+
+    background: Theme.card;
+    border-radius: 20px;
+    clip: true;
+
+    if root.has-3d: Image {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        source: root.scene;
+        image-fit: fill;
+    }
+
+    if !root.has-3d: Rectangle {
+
+        // Floor grid, fading into the distance
+        Path {
+            y: parent.height * 0.35;
+            width: parent.width;
+            height: parent.height * 0.65;
+            viewbox-x: 0;
+            viewbox-y: 0;
+            viewbox-width: 1000;
+            viewbox-height: 400;
+            stroke: Theme.track;
+            stroke-width: 1px;
+            commands: "M -1180 400 L 136.8 110 M -1040 400 L 167.0 110 M -900 400 L 197.3 110 M -760 400 L 227.6 110 M -620 400 L 257.8 110 M -480 400 L 288.1 110 M -340 400 L 318.4 110 M -200 400 L 348.6 110 M -60 400 L 378.9 110 M 80 400 L 409.2 110 M 220 400 L 439.5 110 M 360 400 L 469.7 110 M 500 400 L 500.0 110 M 640 400 L 530.3 110 M 780 400 L 560.5 110 M 920 400 L 590.8 110 M 1060 400 L 621.1 110 M 1200 400 L 651.4 110 M 1340 400 L 681.6 110 M 1480 400 L 711.9 110 M 1620 400 L 742.2 110 M 1760 400 L 772.4 110 M 1900 400 L 802.7 110 M 2040 400 L 833.0 110 M 2180 400 L 863.2 110 M -1000 400.0 L 2000 400.0 M -1000 285.2 L 2000 285.2 M -1000 224.7 L 2000 224.7 M -1000 187.4 L 2000 187.4 M -1000 162.1 L 2000 162.1 M -1000 143.8 L 2000 143.8 M -1000 130.0 L 2000 130.0 M -1000 119.2 L 2000 119.2 M -1000 110.4 L 2000 110.4";
+        }
+
+        Rectangle {
+            y: parent.height * 0.35;
+            height: parent.height * 0.3;
+            background: @linear-gradient(180deg, Theme.card 0%, Theme.card.with-alpha(0) 100%);
+        }
+
+        // Placeholder message
+        VerticalLayout {
+            alignment: center;
+            spacing: 10px;
+            y: -40px;
+            HorizontalLayout {
+                alignment: center;
+                Image {
+                    source: @image-url("assets/icon.svg");
+                    width: 96px;
+                    height: 96px;
+                    opacity: 0.35;
+                }
+            }
+
+            Text {
+                text: "3D-Motoransicht";
+                color: Theme.text;
+                font-size: 22px;
+                font-weight: 800;
+                horizontal-alignment: center;
+            }
+
+            Text {
+                text: "Kurbelwelle, Pleuel, Kolben und Ventile, live und synchron zum Sound";
+                color: Theme.muted;
+                font-size: 13px;
+                horizontal-alignment: center;
+            }
+
+            Text {
+                text: root.note;
+                color: Theme.muted;
+                font-size: 12px;
+                horizontal-alignment: center;
+            }
+        }
+    }
+
+    TouchArea {
+        property <length> last-x;
+        property <length> last-y;
+        enabled: root.has-3d;
+        mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                self.last-x = self.mouse-x;
+                self.last-y = self.mouse-y;
+            }
+        }
+        moved => {
+            root.orbit((self.mouse-x - self.last-x) / 1px, (self.mouse-y - self.last-y) / 1px);
+            self.last-x = self.mouse-x;
+            self.last-y = self.mouse-y;
+        }
+        scroll-event(e) => {
+            root.zoom(e.delta-y / 1px);
+            accept
+        }
+        double-clicked => {
+            root.reset-view();
+        }
+    }
+
+    // Engine name
+    VerticalLayout {
+        x: 22px;
+        y: 20px;
+        height: self.preferred-height;
+        spacing: 2px;
+        Caption {
+            text: "MOTOR";
+        }
+
+        Text {
+            text: root.engine-name;
+            color: Theme.text;
+            font-size: 16px;
+            font-weight: 700;
+        }
+
+        Text {
+            text: root.layout;
+            color: Theme.muted;
+            font-size: 12px;
+        }
+
+        Text {
+            visible: root.has-3d;
+            text: "Ziehen: drehen  ·  Mausrad: zoomen  ·  Doppelklick: Ansicht zurücksetzen";
+            color: Theme.muted.with-alpha(0.7);
+            font-size: 11px;
+        }
+    }
+
+    // Shift lights
+    HorizontalLayout {
+        x: parent.width - self.width - 22px;
+        y: 24px;
+        width: 230px;
+        height: 12px;
+        spacing: 5px;
+        for i in 10: Rectangle {
+            border-radius: 6px;
+            background: root.limiter-blink ? Theme.red : root.shift-frac * 10 > i + 0.01 ? (i < 5 ? Theme.green : i < 8 ? Theme.yellow : Theme.red) : Theme.track;
+        }
+    }
+
+    // Driving HUD
+    Rectangle {
+        x: 16px;
+        y: parent.height - self.height - 16px;
+        width: parent.width - 32px;
+        height: 88px;
+        border-radius: 16px;
+        background: Theme.card-hi.with-alpha(0.92);
+        border-width: 1px;
+        border-color: Theme.border;
+        HorizontalLayout {
+            padding: 16px;
+            spacing: 24px;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 10px;
+                alignment: center;
+                HorizontalLayout {
+                    Caption {
+                        text: "DREHZAHL";
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: round(root.rpm) + " U/min";
+                        color: root.limiter-blink ? Theme.red : Theme.text;
+                        font-size: 18px;
+                        font-weight: 800;
+                    }
+                }
+
+                Rectangle {
+                    height: 12px;
+                    border-radius: 6px;
+                    background: Theme.track;
+                    clip: true;
+                    Rectangle {
+                        x: parent.width * root.redline-rpm / root.gauge-max-rpm;
+                        width: parent.width - self.x;
+                        background: Theme.red.with-alpha(0.3);
+                    }
+
+                    Rectangle {
+                        x: parent.width * root.critical-rpm / root.gauge-max-rpm;
+                        width: parent.width - self.x;
+                        background: Theme.red;
+                    }
+
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * clamp(root.rpm / root.gauge-max-rpm, 0, 1);
+                        border-radius: 6px;
+                        background: root.limiter-blink ? Theme.red : Theme.accent;
+                    }
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 0;
+                width: 60px;
+                height: 56px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 14px;
+                background: Theme.track;
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.gear;
+                    color: root.gear == "N" ? Theme.muted : Theme.text;
+                    font-size: 34px;
+                    font-weight: 800;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            HorizontalLayout {
+                horizontal-stretch: 0;
+                spacing: 6px;
+                alignment: center;
+                for p in [
+                    { v: root.clutch, c: Theme.speed },
+                    { v: root.brake, c: Theme.red },
+                    { v: root.throttle, c: Theme.green },
+                ]: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 10px;
+                        height: 48px;
+                        border-radius: 5px;
+                        background: Theme.track;
+                        clip: true;
+                        Rectangle {
+                            width: parent.width;
+                            height: parent.height * clamp(p.v, 0, 1);
+                            y: parent.height - self.height;
+                            border-radius: 5px;
+                            background: p.c;
+                        }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 0;
+                width: 150px;
+                alignment: center;
+                spacing: 2px;
+                Caption {
+                    text: "GESCHWINDIGKEIT";
+                    horizontal-alignment: right;
+                }
+
+                Text {
+                    text: round(root.speed) + " km/h";
+                    color: Theme.text;
+                    font-size: 26px;
+                    font-weight: 800;
+                    horizontal-alignment: right;
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        border-radius: 20px;
+        border-width: 1px;
+        border-color: Theme.border;
+    }
+}
+
+component InfoItem inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    alignment: center;
+    spacing: 4px;
+    Caption {
+        text: root.label;
+        font-size: 10px;
+    }
+
+    Text {
+        text: root.value;
+        color: Theme.text;
+        font-size: 14px;
+        font-weight: 600;
+        overflow: elide;
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Virtual Engine";
+    icon: @image-url("assets/icon.svg");
+    background: Theme.bg;
+    preferred-width: 1240px;
+    preferred-height: 760px;
+    min-width: 1120px;
+    min-height: 660px;
+    forward-focus: keys;
+
+    in property <[EngineEntry]> engines;
+    in-out property <int> current-engine;
+    in-out property <float> volume: 0.7;
+
+    in property <float> rpm;
+    in property <float> speed;
+    in property <float> throttle;
+    in property <float> clutch;
+    in property <float> brake;
+    in property <float> boost;
+    in property <string> boost-text;
+    in property <string> gear: "N";
+    in property <int> engine-state;
+    in property <bool> limiter-blink;
+    in property <string> hint;
+    in property <string> audio-error;
+    // 0 = cockpit, 1 = engine view
+    in-out property <int> view;
+    in property <image> scene;
+    in property <bool> has-3d;
+    in property <string> scene-note: "Die 3D-Ansicht braucht eine Grafikkarte mit Vulkan, Metal, DirectX 12 oder OpenGL ES.";
+    // Size and background of the engine view, for rendering it.
+    out property <length> scene-width: mv.width;
+    out property <length> scene-height: mv.height;
+    out property <color> scene-bg: Theme.card;
+    callback orbit(dx: float, dy: float);
+    callback zoom(delta: float);
+    callback reset-view();
+
+    in property <float> gauge-max-rpm: 8000;
+    in property <float> redline-rpm: 7000;
+    in property <float> critical-rpm: 8000;
+    in property <float> boom-t: -1;
+    in-out property <bool> pops-enabled: true;
+    in-out property <bool> limiter-enabled: true;
+    in-out property <int> turbo-sound: 1;
+    in property <float> gauge-max-speed: 260;
+    in property <float> speed-label-step: 20;
+    in property <bool> has-turbo;
+
+    in property <string> info-layout;
+    in property <string> info-disp;
+    in property <string> info-power;
+    in property <string> info-torque;
+    in property <string> info-redline;
+    in property <string> info-charge;
+    in property <string> info-car;
+
+    callback engine-picked(int);
+    callback volume-changed(float);
+    callback control(string, bool);
+    callback release-all();
+    callback options-changed();
+    callback repair();
+    callback time-changed();
+    in-out property <int> time-step;
+    in property <float> clock;
+
+    property <float> shake-amp: root.boom-t >= 0 && root.boom-t < 1.5 ? 20 * Math.pow(0.02, root.boom-t) : 0;
+    property <length> shake-x: root.shake-amp * Math.sin(root.boom-t * 5400deg) * 1px;
+    property <length> shake-y: root.shake-amp * Math.cos(root.boom-t * 7100deg) * 0.8px;
+
+    changed boom-t => {
+        Theme.burn = root.boom-t < 0 ? 0 : clamp((root.boom-t - 0.15) / 1.2, 0, 1);
+    }
+
+    property <float> shift-frac: clamp((root.rpm - root.redline-rpm * 0.72) / (root.redline-rpm * 0.28), 0, 1);
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == " ") {
+                root.control("gas", true);
+                return accept;
+            }
+            if (event.text == Key.Shift || event.text == Key.ShiftR) {
+                root.control("clutch", true);
+                return accept;
+            }
+            if (event.text == "d" || event.text == "D") {
+                root.control("brake", true);
+                return accept;
+            }
+            if (event.text == Key.UpArrow || event.text == "i" || event.text == "I") {
+                root.control("up", true);
+                return accept;
+            }
+            if (event.text == Key.DownArrow || event.text == "k" || event.text == "K") {
+                root.control("down", true);
+                return accept;
+            }
+            if (event.text == "e" || event.text == "E") {
+                root.control("ignition", true);
+                return accept;
+            }
+            if (event.text == "r" || event.text == "R") {
+                root.control("repair", true);
+                return accept;
+            }
+            if (event.text == "m" || event.text == "M") {
+                root.view = 1 - root.view;
+                return accept;
+            }
+            // Slow motion; the shifted characters count too, since Shift is the clutch.
+            if (event.text == "," || event.text == ";" || event.text == "<") {
+                if (root.time-step < 6) {
+                    root.time-step += 1;
+                    root.time-changed();
+                }
+                return accept;
+            }
+            if (event.text == "." || event.text == ":" || event.text == ">") {
+                if (root.time-step > 0) {
+                    root.time-step -= 1;
+                    root.time-changed();
+                }
+                return accept;
+            }
+            reject
+        }
+        key-released(event) => {
+            if (event.text == " ") {
+                root.control("gas", false);
+                return accept;
+            }
+            if (event.text == Key.Shift || event.text == Key.ShiftR) {
+                root.control("clutch", false);
+                return accept;
+            }
+            if (event.text == "d" || event.text == "D") {
+                root.control("brake", false);
+                return accept;
+            }
+            if (event.text == Key.UpArrow || event.text == "i" || event.text == "I") {
+                root.control("up", false);
+                return accept;
+            }
+            if (event.text == Key.DownArrow || event.text == "k" || event.text == "K") {
+                root.control("down", false);
+                return accept;
+            }
+            if (event.text == "e" || event.text == "E") {
+                root.control("ignition", false);
+                return accept;
+            }
+            if (event.text == "r" || event.text == "R") {
+                root.control("repair", false);
+                return accept;
+            }
+            reject
+        }
+        changed has-focus => {
+            if (!self.has-focus) {
+                root.release-all();
+            }
+        }
+
+        VerticalLayout {
+            x: root.shake-x;
+            y: root.shake-y;
+            width: parent.width;
+            height: parent.height;
+            padding: 20px;
+            spacing: 16px;
+
+            // Header
+            HorizontalLayout {
+                spacing: 14px;
+                height: 48px;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("assets/icon.svg");
+                        width: 40px;
+                        height: 40px;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        Segmented {
+                            width: 190px;
+                            height: 36px;
+                            options: ["Cockpit", "Motor"];
+                            selected <=> root.view;
+                            picked => {
+                                keys.focus();
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        KeyCap {
+                            label: "M";
+                        }
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 0;
+                    alignment: center;
+                    TimeControl {
+                        step <=> root.time-step;
+                        edited => {
+                            root.time-changed();
+                            keys.focus();
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 0;
+                    alignment: center;
+                    OptionsButton {
+                        pops <=> root.pops-enabled;
+                        limiter <=> root.limiter-enabled;
+                        turbo-sound <=> root.turbo-sound;
+                        has-turbo: root.has-turbo;
+                        volume <=> root.volume;
+                        volume-edited(v) => {
+                            root.volume-changed(v);
+                        }
+                        edited => {
+                            root.options-changed();
+                            keys.focus();
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 0;
+                    alignment: center;
+                    StatusPill {
+                        state: root.engine-state;
+                    }
+                }
+
+                EnginePicker {
+                    width: 290px;
+                    engines: root.engines;
+                    current <=> root.current-engine;
+                    picked(i) => {
+                        root.engine-picked(i);
+                        keys.focus();
+                    }
+                }
+            }
+
+            // Gauges and center column
+            Rectangle {
+                vertical-stretch: 1;
+                min-height: cockpit.min-height;
+                Rectangle {
+                    visible: root.view == 0;
+                        cockpit := HorizontalLayout {
+                            spacing: 16px;
+                            vertical-stretch: 1;
+
+                            Card {
+                                horizontal-stretch: 1;
+                                VerticalLayout {
+                                    padding: 20px;
+                                    spacing: 4px;
+                                    Caption {
+                                        text: "DREHZAHL";
+                                    }
+
+                                    Gauge {
+                                        min-width: 280px;
+                                        min-height: 280px;
+                                        value: root.rpm;
+                                        max-value: root.gauge-max-rpm;
+                                        red-from: root.redline-rpm;
+                                        crit-from: root.critical-rpm;
+                                        label-step: 1000;
+                                        label-div: 1000;
+                                        minor-per-label: 4;
+                                        readout: round(root.rpm);
+                                        unit: "U/MIN · ×1000";
+                                        accent: Theme.accent;
+                                        alert: root.limiter-blink;
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                spacing: 16px;
+                                width: 290px;
+
+                                Card {
+                                    vertical-stretch: 1;
+                                    VerticalLayout {
+                                        padding: 20px;
+                                        spacing: 12px;
+                                        Caption {
+                                            text: "GANG";
+                                        }
+
+                                        HorizontalLayout {
+                                            spacing: 5px;
+                                            height: 12px;
+                                            for i in 10: Rectangle {
+                                                border-radius: 6px;
+                                                background: root.limiter-blink ? Theme.red : root.shift-frac * 10 > i + 0.01 ? (i < 5 ? Theme.green : i < 8 ? Theme.yellow : Theme.red) : Theme.track;
+                                            }
+                                        }
+
+                                        Text {
+                                            vertical-stretch: 1;
+                                            text: root.gear;
+                                            color: root.gear == "N" ? Theme.muted : Theme.text;
+                                            font-size: 110px;
+                                            font-weight: 800;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+
+                                        HorizontalLayout {
+                                            alignment: center;
+                                            spacing: 6px;
+                                            KeyCap {
+                                                label: "↑";
+                                            }
+
+                                            KeyCap {
+                                                label: "↓";
+                                            }
+
+                                            Text {
+                                                text: "schalten  (alternativ I / K)";
+                                                color: Theme.muted;
+                                                font-size: 12px;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+
+                                        if root.has-turbo: VerticalLayout {
+                                            spacing: 6px;
+                                            HorizontalLayout {
+                                                Caption {
+                                                    text: "LADEDRUCK";
+                                                    horizontal-stretch: 1;
+                                                }
+
+                                                Text {
+                                                    text: root.boost-text;
+                                                    color: Theme.text;
+                                                    font-size: 12px;
+                                                    font-weight: 600;
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                height: 6px;
+                                                border-radius: 3px;
+                                                background: Theme.track;
+                                                Rectangle {
+                                                    x: 0;
+                                                    width: parent.width * clamp(root.boost, 0, 1);
+                                                    border-radius: 3px;
+                                                    background: Theme.speed;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Card {
+                                    VerticalLayout {
+                                        padding: 20px;
+                                        spacing: 12px;
+                                        Caption {
+                                            text: "PEDALE";
+                                        }
+
+                                        HorizontalLayout {
+                                            alignment: space-around;
+                                            PedalBar {
+                                                label: "Kupplung";
+                                                key: "Shift";
+                                                value: root.clutch;
+                                                color: Theme.speed;
+                                            }
+
+                                            PedalBar {
+                                                label: "Bremse";
+                                                key: "D";
+                                                value: root.brake;
+                                                color: Theme.red;
+                                            }
+
+                                            PedalBar {
+                                                label: "Gas";
+                                                key: "Space";
+                                                value: root.throttle;
+                                                color: Theme.green;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Card {
+                                horizontal-stretch: 1;
+                                VerticalLayout {
+                                    padding: 20px;
+                                    spacing: 4px;
+                                    Caption {
+                                        text: "GESCHWINDIGKEIT";
+                                    }
+
+                                    Gauge {
+                                        min-width: 280px;
+                                        min-height: 280px;
+                                        value: root.speed;
+                                        max-value: root.gauge-max-speed;
+                                        label-step: root.speed-label-step;
+                                        label-div: 1;
+                                        minor-per-label: root.speed-label-step > 20 ? 4 : 2;
+                                        readout: round(root.speed);
+                                        unit: "KM/H";
+                                        accent: Theme.speed;
+                                    }
+                                }
+                            }
+                        }
+                }
+
+                mv := MotorView {
+                    visible: root.view == 1;
+                    scene: root.scene;
+                    has-3d: root.has-3d;
+                    note: root.scene-note;
+                    orbit(dx, dy) => {
+                        root.orbit(dx, dy);
+                    }
+                    zoom(d) => {
+                        root.zoom(d);
+                    }
+                    reset-view => {
+                        root.reset-view();
+                    }
+                    engine-name: root.engines[root.current-engine].name;
+                    layout: root.info-layout;
+                    rpm: root.rpm;
+                    redline-rpm: root.redline-rpm;
+                    critical-rpm: root.critical-rpm;
+                    gauge-max-rpm: root.gauge-max-rpm;
+                    speed: root.speed;
+                    gear: root.gear;
+                    throttle: root.throttle;
+                    clutch: root.clutch;
+                    brake: root.brake;
+                    shift-frac: root.shift-frac;
+                    limiter-blink: root.limiter-blink;
+                }
+            }
+
+            // Engine data
+            Card {
+                height: 72px;
+                HorizontalLayout {
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    spacing: 26px;
+                    InfoItem {
+                        label: "BAUART";
+                        value: root.info-layout;
+                    }
+
+                    InfoItem {
+                        label: "HUBRAUM";
+                        value: root.info-disp;
+                    }
+
+                    InfoItem {
+                        label: "LEISTUNG";
+                        value: root.info-power;
+                    }
+
+                    InfoItem {
+                        label: "DREHMOMENT";
+                        value: root.info-torque;
+                    }
+
+                    InfoItem {
+                        label: "MAX. DREHZAHL";
+                        value: root.info-redline;
+                    }
+
+                    InfoItem {
+                        label: "AUFLADUNG";
+                        value: root.info-charge;
+                    }
+
+                    InfoItem {
+                        label: "FAHRZEUG";
+                        value: root.info-car;
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+
+        if root.boom-t >= 0: Explosion {
+            width: parent.width;
+            height: parent.height;
+            t: root.boom-t;
+            burn: Theme.burn;
+            clock: root.clock;
+            cx: self.width / 2;
+            cy: self.height * 0.47;
+            repair => {
+                root.repair();
+                keys.focus();
+            }
+        }
+
+        // Slow-motion frame
+        Rectangle {
+            visible: root.time-step > 0;
+            border-width: 3px;
+            border-color: Theme.speed.with-alpha(0.45);
+        }
+
+        // Hint toast
+        Rectangle {
+            visible: hint-text.text != "";
+            width: hint-text.preferred-width + 40px;
+            height: 44px;
+            x: (parent.width - self.width) / 2;
+            y: parent.height - 150px;
+            border-radius: 22px;
+            background: Theme.card-hi;
+            border-width: 1px;
+            border-color: Theme.accent.with-alpha(0.5);
+            drop-shadow-blur: 20px;
+            drop-shadow-color: #00000080;
+            hint-text := Text {
+                width: parent.width;
+                height: parent.height;
+                text: root.hint != "" ? root.hint : root.audio-error;
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
