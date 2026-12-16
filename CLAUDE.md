@@ -1,0 +1,65 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Commands
+
+Building on Linux needs the ALSA headers (`libasound2-dev`); without them `alsa-sys` fails in its build script.
+
+```sh
+cargo build --release
+cargo run --release
+cargo test --release                      # all tests (release: the sim tests run many seconds of audio-rate simulation)
+cargo test --release slow_motion          # a single test by name
+VE_SNAP_DIR=/dir cargo test --release snapshots -- --ignored   # render the 3D view offscreen into PNGs
+VE_SNAP_DIR=/dir VE_SNAP_ONLY=v8 cargo test --release snapshots -- --ignored   # only shots whose name starts with "v8"
+```
+
+The snapshot test (`src/view3d.rs`, `mod snapshots`) creates its own wgpu device, so 3D changes can be checked visually without opening a window or taking screenshots.
+
+## Architecture
+
+Two threads share state only through atomics in `src/shared.rs` (`Shared`, with an `AtomicF32` wrapper): inputs from the UI to the simulation (pedals, shift requests, ignition, engine choice, options, `time_scale`) and outputs back (rpm, speed, pedal positions, gear, state, crank angle, hints).
+
+- **Audio thread** (`src/audio.rs`, cpal): the output callback runs `Sim::render` (`src/sim.rs`), which steps the physics once per sample at 48 kHz and feeds each step's `SynthInput` to `Synth::sample` (`src/synth.rs`). Physics and sound share one clock. Without an audio device, `audio::run_silent` runs the same sim on a plain thread.
+- **UI thread** (`src/main.rs`, Slint): a 16 ms timer copies the outputs into UI properties; callbacks write the inputs. All of the UI is `ui/app.slint`, compiled by `build.rs`. It is built from custom components (no std widgets) with a global `Theme` whose `burn` property chars the colours after an explosion. The cockpit and the engine view are both always instantiated and switched with `visible`, because `AppWindow` reads the engine view's size (`scene-width`/`scene-height`) for rendering.
+
+### Engines
+
+`src/engines.rs` holds the nine presets as data: torque curve, firing order, `pipe_of` (which exhaust pipe each cylinder feeds), sound parameters, car and `Geometry` (arrangement, banks, bore/stroke, valvetrain). `pipe_of` drives both the stereo exhaust in the synth and the exhaust collectors/turbos in the 3D model, so a new preset needs all of these fields to be consistent.
+
+### Sound
+
+Each cylinder emits an exhaust pulse when the synth's crank angle passes its firing angle; pulses go through per-cylinder header delays into waveguide pipes, a muffler and body resonance, with banks panned left/right. Loudness is calibrated per engine in `Synth::new`.
+
+### Slow motion
+
+`time_scale` scales the physics `dt`, but the design keeps the real world audible:
+- pedals move at real-time rates
+- each exhaust pulse keeps its real duration and pitch (`dtheta_real`)
+- events that unfold over time (blow-off, surge, gear grind, explosion) slow down via `Synth::set_time_scale`
+- airflow noises (wind, road, intake roar) follow the apparent air speed, so they get quieter and duller rather than lower-pitched
+
+Keep these rules when adding sounds or physics.
+
+### 3D view
+
+- `main.rs` selects Slint's wgpu backend (`BackendSelector::require_wgpu_30`, cargo features `unstable-wgpu-30` + `renderer-femtovg-wgpu`) before creating the window.
+- A rendering notifier creates `View3d` with Slint's own device/queue in `RenderingSetup`. In `BeforeRendering`, while the engine view is shown, it renders a frame into a texture, sets it as the `scene` image and requests the next redraw.
+- If wgpu is unavailable, `has-3d` stays false and a placeholder shows.
+
+Modules:
+- `src/model3d.rs`: pure CPU. `EngineModel` turns a preset into `Part`s for a crank angle: instanced cube/cylinder/sphere with a transform and a material, in one of three passes (opaque, see-through "ghost", additive glow). This is where kinematics, valve timing, crank-pin layout and the explosion debris live.
+  - **Sync rule:** the four-stroke cycle is offset by `EXHAUST_OPENS` so that the exhaust valve opens exactly when the synth emits that cylinder's pulse.
+- `src/render3d.rs` + `scene.wgsl`/`post.wgsl`:
+  - The scene renders into an Rgba16Float target, once per motion-blur sub-frame with sub-pixel jitter.
+  - The sub-frames are averaged into an accumulation target.
+  - A final pass encodes sRGB by hand into an Rgba8Unorm texture, double-buffered, because Slint only imports Rgba8 textures.
+- `src/view3d.rs`: smooths the crank angle (published once per audio buffer) into a per-frame angle, integrates header heat and turbo wheel angle, holds the orbit camera and picks the sub-frame count from how far the crank turns during the shutter.
+
+glam 0.34 has no `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::view::look_at_mat4` and `glam::camera::rh::proj::directx::perspective` (wgpu clip space).
+
+## Conventions
+
+- User-facing text (UI, hints, README) is German; code, comments and identifiers are English.
+- `Cargo.lock` is committed; Slint's wgpu integration is an unstable feature tied to the Slint minor version, so update Slint deliberately.
