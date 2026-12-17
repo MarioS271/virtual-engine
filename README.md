@@ -48,7 +48,7 @@ The layout is made for two hands on a 60% keyboard.
 | `↑` / `I` | Shift up (clutch pressed, or with the quickshifter) |
 | `↓` / `K` | Shift down (clutch pressed, or with the quickshifter) |
 | `E` | Ignition on / off |
-| `R` | Fit a new engine |
+| `R` | Fit a new engine (after an engine failure) |
 | `,` / `.` | Slow motion slower / faster |
 | `M` | Switch between cockpit and engine view |
 
@@ -70,7 +70,7 @@ Any common game controller works (Xbox, PlayStation, Switch Pro, 8BitDo and othe
 | D-pad up / down | Shift up / down |
 | D-pad left / right | Slow motion slower / faster |
 | Start | Ignition on / off |
-| Select (Back, View, Share) | Fit a new engine |
+| Select (Back, View, Share) | Fit a new engine (after an engine failure) |
 | Y (triangle) | Switch between cockpit and engine view |
 
 ## Download

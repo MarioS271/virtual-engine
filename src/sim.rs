@@ -156,7 +156,8 @@ impl Sim {
             self.synth = Synth::new(&self.specs[idx], self.fs);
             self.reset();
         }
-        if sh.repair.swap(false, Relaxed) {
+        // Only a blown engine gets replaced; a working one keeps running as it is.
+        if sh.repair.swap(false, Relaxed) && self.st.blown {
             self.reset();
         }
         self.opts = Options { pops: sh.pops_on.load(Relaxed), limiter: sh.limiter_on.load(Relaxed), quickshift: sh.quickshift_on.load(Relaxed) };
@@ -587,6 +588,27 @@ mod tests {
             );
             assert!(t_target.is_some(), "{} never reached {target} {}", spec.name.en, gauge.unit.en);
         }
+    }
+
+    /// A new engine is only fitted after a failure; asking for one in normal driving changes
+    /// nothing.
+    #[test]
+    fn repair_only_after_failure() {
+        let mut r = Run::new(5);
+        r.run(3.0);
+        r.sh.clutch.store(1.0);
+        r.run(0.3);
+        r.sh.shift.store(1, Relaxed);
+        r.sh.gas.store(1.0);
+        r.run(0.3);
+        r.sh.clutch.store(0.0);
+        r.run(2.0);
+        let rpm = r.rpm();
+        r.sh.repair.store(true, Relaxed);
+        r.run(0.1);
+        assert_eq!(r.sh.gear.load(Relaxed), 1, "repair reset the gearbox");
+        assert!(r.rpm() > 0.9 * rpm, "repair reset the engine: {rpm} -> {}", r.rpm());
+        assert!(!r.sh.repair.load(Relaxed), "request left pending");
     }
 
     #[test]

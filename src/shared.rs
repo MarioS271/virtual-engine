@@ -68,7 +68,7 @@ pub struct Shared {
     pub ignition: AtomicBool,
     pub engine: AtomicUsize,
     pub volume: AtomicF32,
-    /// Set by the UI to replace a blown engine.
+    /// Set by the UI to replace a blown engine; ignored while the engine is intact.
     pub repair: AtomicBool,
     pub pops_on: AtomicBool,
     pub limiter_on: AtomicBool,
