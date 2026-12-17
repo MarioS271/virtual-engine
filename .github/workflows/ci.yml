@@ -1,5 +1,6 @@
 # Every push: run the tests and build the app for Linux, Windows and macOS.
-# Every push to main: also publish the builds as a new GitHub release.
+# Every push to main: also publish the builds as a new GitHub release, numbered by the commit
+# messages since the last one (Conventional Commits, see .github/scripts/next-version.sh).
 
 name: CI
 
@@ -87,24 +88,46 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The whole history and its tags: the version follows from the commits since the
+          # last release.
+          fetch-depth: 0
+
+      - name: Work out the version
+        id: version
+        run: .github/scripts/next-version.sh "$RUNNER_TEMP/notes.md" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@v4
+        if: steps.version.outputs.release == 'true'
         with:
           path: dist
           merge-multiple: true
 
       - name: Publish release
+        if: steps.version.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          tag="v${version}-build.${{ github.run_number }}"
+          tag="v$VERSION"
+          # GitHub's API sometimes fails with a server error; try again before giving up.
+          retry() {
+            for attempt in 1 2 3; do
+              "$@" && return 0
+              sleep $((attempt * 10))
+            done
+            return 1
+          }
           # A re-run of the same workflow run updates its release instead of failing.
           if ! gh release view "$tag" > /dev/null 2>&1; then
-            gh release create "$tag" \
+            retry gh release create "$tag" \
               --target "$GITHUB_SHA" \
-              --title "Virtual Engine $version (Build ${{ github.run_number }})" \
-              --generate-notes \
+              --title "Virtual Engine $VERSION" \
+              --notes-file "$RUNNER_TEMP/notes.md" \
               --latest
           fi
-          gh release upload "$tag" dist/* --clobber
+          retry gh release upload "$tag" dist/* --clobber
+
+      - name: No release
+        if: steps.version.outputs.release != 'true'
+        run: echo "Only docs, CI or similar changes since the last release; nothing to publish."

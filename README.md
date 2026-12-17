@@ -79,7 +79,9 @@ Any common game controller works (Xbox, PlayStation, Switch Pro, 8BitDo and othe
 
 ## Download
 
-Ready-to-run builds for Linux (x86_64), Windows (x86_64) and macOS (Apple Silicon) are on the [Releases](https://github.com/MarioS271/virtual-engine/releases) page. Every state of `main` is published there automatically; the top release is the newest.
+Ready-to-run builds for Linux (x86_64), Windows (x86_64) and macOS (Apple Silicon) are on the [Releases](https://github.com/MarioS271/virtual-engine/releases) page. Every change to `main` that touches the app is published there automatically; the top release is the newest.
+
+Version numbers follow [Semantic Versioning](https://semver.org) and come from the commit messages, written as [Conventional Commits](https://www.conventionalcommits.org): a `feat:` commit raises the minor version (1.2.0 → 1.3.0), a `fix:`, `perf:` or `refactor:` commit the patch version (1.2.0 → 1.2.1), and a breaking change (`feat!:` or `BREAKING CHANGE:` in the message body) the major version. Commits of type `docs:`, `ci:`, `chore:`, `test:`, `style:` or `build:` publish nothing. The release notes list the changes grouped by kind.
 
 - **Windows:** unpack the zip and run `virtual-engine.exe`.
 - **Linux:** unpack the archive and run `./virtual-engine`. It needs the ALSA and udev libraries (`libasound2`, `libudev1`), which most systems already have.
