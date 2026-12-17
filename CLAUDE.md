@@ -65,5 +65,6 @@ glam 0.34 has no `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::view:
 
 ## Conventions
 
-- User-facing text (UI, hints, README) is German; code, comments and identifiers are English.
+- The UI speaks German and English (`src/i18n.rs`). Every user-facing text is written in both, side by side: inline with `lang.pick("…", "…")`, or as `Tr::new("…", "…")` where it is stored as data (preset names and layouts, loads, gauges). The Slint UI holds no fixed text: it reads `I18n.t` (struct `UiText`), which `main.rs` fills in `ui_text`; numbers go through `Lang::number`. A new text in `app.slint` is a new `UiText` field.
+- The README, code, comments and identifiers are English; terminal messages are German.
 - `Cargo.lock` is committed; Slint's wgpu integration is an unstable feature tied to the Slint minor version, so update Slint deliberately.

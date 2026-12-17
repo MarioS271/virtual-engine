@@ -437,8 +437,8 @@ mod tests {
             r.run(1.0);
             let idle_rms = r.take_rms();
             let idle = r.rpm();
-            assert_eq!(r.sh.state.load(Relaxed), EngineState::Running as i32, "{} not running", spec.name);
-            assert!((idle - spec.idle_rpm).abs() < 0.12 * spec.idle_rpm, "{}: idle at {idle}", spec.name);
+            assert_eq!(r.sh.state.load(Relaxed), EngineState::Running as i32, "{} not running", spec.name.en);
+            assert!((idle - spec.idle_rpm).abs() < 0.12 * spec.idle_rpm, "{}: idle at {idle}", spec.name.en);
 
             // Launch in first gear and run through the gears.
             r.sh.clutch.store(true, Relaxed);
@@ -458,7 +458,7 @@ mod tests {
                 if t_target.is_none() && r.reading() >= target {
                     t_target = Some(r.t - t0);
                 }
-                assert_ne!(r.sh.state.load(Relaxed), EngineState::Stalled as i32, "{} stalled", spec.name);
+                assert_ne!(r.sh.state.load(Relaxed), EngineState::Stalled as i32, "{} stalled", spec.name.en);
                 let gear = r.sh.gear.load(Relaxed) as usize;
                 let engaged = r.sh.clutch_pos.load() < 0.02;
                 if engaged && r.rpm() > 0.95 * spec.redline_rpm && gear < spec.gearbox.gears.len() {
@@ -475,10 +475,10 @@ mod tests {
             let reached = r.reading();
             println!(
                 "{:<21} idle {:>5.0} rpm  to {:>4.0} {:<5} {:>5.1} s  after 30 s: {:>4.0} in gear {}  rms idle {:.3} wot {:.3}  peak {:.2}",
-                spec.name,
+                spec.name.en,
                 idle,
                 target,
-                gauge.unit,
+                gauge.unit.en,
                 t_target.unwrap_or(f32::NAN),
                 reached,
                 r.sh.gear.load(Relaxed),
@@ -486,7 +486,7 @@ mod tests {
                 gas_rms,
                 r.peak
             );
-            assert!(t_target.is_some(), "{} never reached {target} {}", spec.name, gauge.unit);
+            assert!(t_target.is_some(), "{} never reached {target} {}", spec.name.en, gauge.unit.en);
         }
     }
 
@@ -515,7 +515,7 @@ mod tests {
             r.sh.gas.store(true, Relaxed);
             let mut last = Vec::new();
             while r.sh.state.load(Relaxed) != EngineState::Blown as i32 {
-                assert!(r.t < 20.0, "{} never reached {} rpm (stuck at {})", spec.name, spec.critical_rpm(), r.rpm());
+                assert!(r.t < 20.0, "{} never reached {} rpm (stuck at {})", spec.name.en, spec.critical_rpm(), r.rpm());
                 r.take_rms();
                 r.run(0.05);
                 last.push(r.take_rms());
@@ -525,9 +525,9 @@ mod tests {
             r.run(0.5);
             let boom_rms = r.take_rms();
             r.run(1.5);
-            println!("{:<20} blew at {:>5.0}: engine {:.3}  boom {:.3}  rpm after {:.0}", spec.name, spec.critical_rpm(), engine_rms, boom_rms, r.rpm());
-            assert!(boom_rms <= engine_rms * 1.05 && boom_rms > engine_rms * 0.5, "{}: boom {boom_rms} vs engine {engine_rms}", spec.name);
-            assert!(r.rpm() < 1.0, "{} did not seize", spec.name);
+            println!("{:<20} blew at {:>5.0}: engine {:.3}  boom {:.3}  rpm after {:.0}", spec.name.en, spec.critical_rpm(), engine_rms, boom_rms, r.rpm());
+            assert!(boom_rms <= engine_rms * 1.05 && boom_rms > engine_rms * 0.5, "{}: boom {boom_rms} vs engine {engine_rms}", spec.name.en);
+            assert!(r.rpm() < 1.0, "{} did not seize", spec.name.en);
 
             // Starting a blown engine does nothing; a new engine runs again.
             r.sh.ignition.store(true, Relaxed);

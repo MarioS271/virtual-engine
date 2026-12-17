@@ -1,7 +1,7 @@
 mod audio;
 mod dsp;
 mod engines;
-mod fmt;
+mod i18n;
 mod load;
 mod model3d;
 mod render3d;
@@ -10,7 +10,7 @@ mod sim;
 mod synth;
 mod view3d;
 
-use fmt::de;
+use i18n::Lang;
 use shared::Shared;
 use slint::{GraphicsAPI, ModelRc, RenderingState, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
@@ -27,32 +27,126 @@ const HINT_DURATION: Duration = Duration::from_millis(2500);
 const TIME_SCALES: [f32; 7] = [1.0, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01];
 
 
-fn show_engine(ui: &AppWindow, e: &engines::EngineSpec) {
+fn strings(items: &[&str]) -> ModelRc<SharedString> {
+    ModelRc::new(VecModel::from(items.iter().map(|&s| s.into()).collect::<Vec<SharedString>>()))
+}
+
+/// Every fixed text of the UI in `lang`.
+fn ui_text(lang: Lang) -> UiText {
+    let t = |de, en| SharedString::from(lang.pick(de, en));
+    let slow: Vec<String> = TIME_SCALES
+        .iter()
+        .map(|&s| if s == 1.0 { lang.pick("Echtzeit", "Real time").to_string() } else { format!("{} 1/{}", lang.pick("Zeitlupe", "Slow motion"), (1.0 / s).round()) })
+        .collect();
+    UiText {
+        state_off: t("Aus", "Off"),
+        state_starting: t("Startet …", "Starting …"),
+        state_running: t("Läuft", "Running"),
+        state_stalled: t("Abgewürgt", "Stalled"),
+        state_blown: t("Motorschaden", "Blown"),
+        slow_motion: strings(&slow.iter().map(String::as_str).collect::<Vec<_>>()),
+        options: t("Optionen", "Options"),
+        volume: t("Lautstärke", "Volume"),
+        language: t("Sprache", "Language"),
+        pops: t("Schubknallen", "Overrun pops"),
+        pops_desc: t("Knallen und Knistern im Auspuff beim Gaswegnehmen und am Begrenzer", "Pops and crackles from the exhaust when lifting off and on the limiter"),
+        limiter: t("Drehzahlbegrenzer", "Rev limiter"),
+        limiter_desc: t("Ohne Begrenzer kann der Motor überdrehen und platzen", "Without the limiter the engine can overrev and blow up"),
+        turbo_sound: t("Turbo-Geräusch", "Turbo sound"),
+        turbo_sound_desc: t("Pfeifen, und was beim Gaswegnehmen passiert", "Whistle, and what happens when lifting off"),
+        turbo_sound_none: t("Wirkt nur bei Turbomotoren", "Only affects turbocharged engines"),
+        turbo_sounds: strings(&[lang.pick("Aus", "Off"), "Pssh", "Stututu"]),
+        new_engine: t("Neuen Motor einbauen", "Fit a new engine"),
+        views: strings(&["Cockpit", lang.pick("Motor", "Engine")]),
+        view_title: t("3D-Motoransicht", "3D engine view"),
+        view_desc: t("Kurbelwelle, Pleuel, Kolben und Ventile, live und synchron zum Sound", "Crankshaft, rods, pistons and valves, live and in sync with the sound"),
+        view_missing: t(
+            "Die 3D-Ansicht braucht eine Grafikkarte mit Vulkan, Metal, DirectX 12 oder OpenGL ES.",
+            "The 3D view needs a graphics card with Vulkan, Metal, DirectX 12 or OpenGL ES.",
+        ),
+        view_controls: t("Ziehen: drehen\nMausrad: zoomen\nDoppelklick: Ansicht zurücksetzen", "Drag: rotate\nScroll wheel: zoom\nDouble-click: reset view"),
+        engine: t("MOTOR", "ENGINE"),
+        rpm: t("DREHZAHL", "ENGINE SPEED"),
+        rpm_unit: t("U/min", "rpm"),
+        rpm_dial_unit: t("U/MIN · ×1000", "RPM · ×1000"),
+        gear: t("GANG", "GEAR"),
+        shift: t("schalten  (alternativ I / K)", "shift  (or I / K)"),
+        boost: t("LADEDRUCK", "BOOST"),
+        pedals: t("PEDALE", "PEDALS"),
+        clutch: t("Kupplung", "Clutch"),
+        brake: t("Bremse", "Brake"),
+        throttle: t("Gas", "Throttle"),
+        layout: t("BAUART", "LAYOUT"),
+        displacement: t("HUBRAUM", "DISPLACEMENT"),
+        power: t("LEISTUNG", "POWER"),
+        torque: t("DREHMOMENT", "TORQUE"),
+        redline: t("MAX. DREHZAHL", "REDLINE"),
+        induction: t("AUFLADUNG", "INDUCTION"),
+    }
+}
+
+/// The hint for a `Hint` code from the simulation, empty for none.
+fn hint_text(code: u32, lang: Lang) -> &'static str {
+    match code {
+        1 => lang.pick("Kupplung treten (Shift), um zu schalten", "Press the clutch (Shift) to change gear"),
+        2 => lang.pick("Motor abgewürgt · E zum Starten", "Engine stalled · E to start"),
+        3 => lang.pick("Zum Starten Kupplung treten oder Leerlauf einlegen", "Press the clutch or select neutral to start"),
+        4 => lang.pick("Motorschaden · R für einen neuen Motor", "Engine blown · R for a new engine"),
+        _ => "",
+    }
+}
+
+/// Sets every text of the UI that depends on the language.
+fn show_language(ui: &AppWindow, lang: Lang, specs: &[engines::EngineSpec], engine: usize, audio_error: Option<&str>) {
+    ui.global::<I18n>().set_t(ui_text(lang));
+    ui.set_language(lang.index() as i32);
+    let entries: Vec<EngineEntry> = specs
+        .iter()
+        .map(|e| EngineEntry {
+            name: e.name.get(lang).into(),
+            sub: format!("{} · {} {}", e.load.name().get(lang), lang.number(e.max_power_kw() * 1.36, 0), lang.pick("PS", "hp")).into(),
+        })
+        .collect();
+    ui.set_engines(ModelRc::new(VecModel::from(entries)));
+    if let Some(err) = audio_error {
+        ui.set_audio_error(format!("{}: {err}", lang.pick("Kein Ton", "No sound")).into());
+    }
+    show_engine(ui, &specs[engine], lang);
+}
+
+fn show_engine(ui: &AppWindow, e: &engines::EngineSpec, lang: Lang) {
     let kw = e.max_power_kw();
     ui.set_gauge_max_rpm(e.gauge_max_rpm());
     ui.set_redline_rpm(e.redline_rpm);
     ui.set_critical_rpm(e.critical_rpm());
     let g = e.load.gauge();
     ui.set_output_gauge(OutputGauge {
-        caption: g.caption.into(),
-        unit: g.unit.into(),
-        dial_unit: g.dial_unit.into(),
+        caption: g.caption.get(lang).into(),
+        unit: g.unit.get(lang).into(),
+        dial_unit: g.dial_unit.get(lang).into(),
         max: g.max,
         label_step: g.label_step,
         label_div: g.label_div,
         minor_per_label: g.minor_per_label,
     });
     ui.set_has_turbo(e.turbo.is_some());
-    ui.set_info_layout(e.layout.into());
-    ui.set_info_disp(format!("{} l", de(e.displacement_l, 1)).into());
-    ui.set_info_power(format!("{} PS · {} kW", de(kw * 1.36, 0), de(kw, 0)).into());
-    ui.set_info_torque(format!("{} Nm", de(e.max_torque(), 0)).into());
-    ui.set_info_redline(format!("{} U/min", de(e.redline_rpm, 0)).into());
+    let n = |v, decimals| lang.number(v, decimals);
+    ui.set_info_layout(e.layout.get(lang).into());
+    ui.set_info_disp(format!("{} l", n(e.displacement_l, 1)).into());
+    ui.set_info_power(format!("{} {} · {} kW", n(kw * 1.36, 0), lang.pick("PS", "hp"), n(kw, 0)).into());
+    ui.set_info_torque(format!("{} Nm", n(e.max_torque(), 0)).into());
+    ui.set_info_redline(format!("{} {}", n(e.redline_rpm, 0), lang.pick("U/min", "rpm")).into());
     ui.set_info_charge(match &e.turbo {
-        Some(t) => format!("Turbo · {} bar", de(t.max_bar, 1)).into(),
-        None => "Sauger".into(),
+        Some(t) => format!("Turbo · {} bar", n(t.max_bar, 1)).into(),
+        None => lang.pick("Sauger", "Naturally aspirated").into(),
     });
-    ui.set_info_car(format!("{} · {}-Gang", e.load.describe(), e.gearbox.gears.len()).into());
+    ui.set_info_car_label(e.load.caption().get(lang).into());
+    let gears = e.gearbox.gears.len();
+    let gearbox = match lang {
+        Lang::De => format!("{gears}-Gang"),
+        Lang::En => format!("{gears}-speed"),
+    };
+    ui.set_info_car(format!("{} · {gearbox}", e.load.describe(lang)).into());
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -66,35 +160,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let ui = AppWindow::new()?;
-    let entries: Vec<EngineEntry> = specs
-        .iter()
-        .map(|e| EngineEntry {
-            name: e.name.into(),
-            sub: format!("{} · {} PS", e.load.name(), de(e.max_power_kw() * 1.36, 0)).into(),
-        })
-        .collect();
-    ui.set_engines(ModelRc::new(VecModel::from(entries)));
+    let lang = Rc::new(Cell::new(Lang::from_env()));
+    ui.set_languages(strings(&Lang::ALL.map(Lang::name)));
     ui.set_volume(0.7);
-    show_engine(&ui, &specs[0]);
 
-    let _stream = match audio::start(shared.clone()) {
-        Ok(stream) => Some(stream),
+    let (_stream, audio_error) = match audio::start(shared.clone()) {
+        Ok(stream) => (Some(stream), None),
         Err(err) => {
             eprintln!("Audio nicht verfügbar: {err}");
-            ui.set_audio_error(format!("Kein Ton: {err}").into());
             audio::run_silent(shared.clone());
-            None
+            (None, Some(err.to_string()))
         }
     };
+    let audio_error = Rc::new(audio_error);
+    show_language(&ui, lang.get(), &specs, 0, audio_error.as_deref());
+
+    // Code of the hint on screen, 0 for none; the language switch translates it.
+    let hint_shown = Rc::new(Cell::new(0u32));
+    ui.on_language_changed({
+        let ui = ui.as_weak();
+        let specs = specs.clone();
+        let shared = shared.clone();
+        let lang = lang.clone();
+        let hint_shown = hint_shown.clone();
+        move |i| {
+            let Some(ui) = ui.upgrade() else { return };
+            lang.set(Lang::ALL[(i as usize).min(Lang::ALL.len() - 1)]);
+            let engine = shared.engine.load(Relaxed).min(specs.len() - 1);
+            show_language(&ui, lang.get(), &specs, engine, audio_error.as_deref());
+            ui.set_hint(hint_text(hint_shown.get(), lang.get()).into());
+        }
+    });
 
     ui.on_engine_picked({
         let ui = ui.as_weak();
         let specs = specs.clone();
         let shared = shared.clone();
+        let lang = lang.clone();
         move |i| {
             shared.engine.store(i as usize, Relaxed);
             if let Some(ui) = ui.upgrade() {
-                show_engine(&ui, &specs[i as usize]);
+                show_engine(&ui, &specs[i as usize], lang.get());
             }
         }
     });
@@ -245,8 +351,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let ui = ui.as_weak();
         let shared = shared.clone();
         let specs = specs.clone();
+        let lang = lang.clone();
+        let hint_shown = hint_shown.clone();
         move || {
             let Some(ui) = ui.upgrade() else { return };
+            let lang = lang.get();
             let spec = &specs[shared.engine.load(Relaxed).min(specs.len() - 1)];
             ui.set_rpm(shared.rpm.load());
             ui.set_output(spec.load.reading(shared.out_speed.load()));
@@ -262,7 +371,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let boost = shared.boost.load();
             ui.set_boost(boost);
             if let Some(t) = &spec.turbo {
-                ui.set_boost_text(format!("{} bar", de(boost * t.max_bar, 1)).into());
+                ui.set_boost_text(format!("{} bar", lang.number(boost * t.max_bar, 1)).into());
             }
             let blink = shared.limiter.load(Relaxed) && started.elapsed().as_millis() / 70 % 2 == 0;
             ui.set_limiter_blink(blink);
@@ -271,16 +380,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if seq != last_hint.get() {
                 last_hint.set(seq);
                 hint_since.set(Some(Instant::now()));
-                let text = match shared.hint_code.load(Relaxed) {
-                    1 => "Kupplung treten (Shift), um zu schalten",
-                    2 => "Motor abgewürgt · E zum Starten",
-                    3 => "Zum Starten Kupplung treten oder Leerlauf einlegen",
-                    4 => "Motorschaden · R für einen neuen Motor",
-                    _ => "",
-                };
-                ui.set_hint(text.into());
+                hint_shown.set(shared.hint_code.load(Relaxed));
+                ui.set_hint(hint_text(hint_shown.get(), lang).into());
             } else if hint_since.get().is_some_and(|t| t.elapsed() > HINT_DURATION) {
                 hint_since.set(None);
+                hint_shown.set(0);
                 ui.set_hint("".into());
             }
         }

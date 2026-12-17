@@ -3,6 +3,56 @@ export struct EngineEntry {
     sub: string,
 }
 
+// Every fixed text of the UI in the chosen language; the application fills it in.
+export struct UiText {
+    state-off: string,
+    state-starting: string,
+    state-running: string,
+    state-stalled: string,
+    state-blown: string,
+    // Labels of the slow-motion steps, real time first.
+    slow-motion: [string],
+    options: string,
+    volume: string,
+    language: string,
+    pops: string,
+    pops-desc: string,
+    limiter: string,
+    limiter-desc: string,
+    turbo-sound: string,
+    turbo-sound-desc: string,
+    turbo-sound-none: string,
+    turbo-sounds: [string],
+    new-engine: string,
+    // Cockpit and engine view, for the view switch.
+    views: [string],
+    view-title: string,
+    view-desc: string,
+    view-missing: string,
+    view-controls: string,
+    engine: string,
+    rpm: string,
+    rpm-unit: string,
+    rpm-dial-unit: string,
+    gear: string,
+    shift: string,
+    boost: string,
+    pedals: string,
+    clutch: string,
+    brake: string,
+    throttle: string,
+    layout: string,
+    displacement: string,
+    power: string,
+    torque: string,
+    redline: string,
+    induction: string,
+}
+
+export global I18n {
+    in property <UiText> t;
+}
+
 // The second gauge: what the gearbox drives (a car's speed, a propeller's rpm).
 export struct OutputGauge {
     caption: string,
@@ -329,7 +379,7 @@ component PedalBar inherits VerticalLayout {
 component StatusPill inherits Rectangle {
     in property <int> state;
     property <color> c: root.state == 2 ? Theme.green : root.state == 1 ? Theme.yellow : root.state >= 3 ? Theme.red : Theme.muted;
-    property <string> label: root.state == 2 ? "Läuft" : root.state == 1 ? "Startet …" : root.state == 3 ? "Abgewürgt" : root.state == 4 ? "Motorschaden" : "Aus";
+    property <string> label: root.state == 2 ? I18n.t.state-running : root.state == 1 ? I18n.t.state-starting : root.state == 3 ? I18n.t.state-stalled : root.state == 4 ? I18n.t.state-blown : I18n.t.state-off;
     height: 36px;
     border-radius: 18px;
     background: root.c.with-alpha(0.13);
@@ -670,7 +720,7 @@ component StepKey inherits Rectangle {
 component TimeControl inherits Rectangle {
     in-out property <int> step;
     callback edited();
-    property <[string]> labels: ["Echtzeit", "Zeitlupe 1/2", "Zeitlupe 1/5", "Zeitlupe 1/10", "Zeitlupe 1/20", "Zeitlupe 1/50", "Zeitlupe 1/100"];
+    property <[string]> labels: I18n.t.slow-motion;
     property <bool> slow: root.step > 0;
 
     height: 36px;
@@ -737,8 +787,11 @@ component OptionsButton inherits Rectangle {
     in-out property <int> turbo-sound;
     in property <bool> has-turbo;
     in-out property <float> volume;
+    in property <[string]> languages;
+    in-out property <int> language;
     callback edited();
     callback volume-edited(float);
+    callback language-edited(int);
 
     height: 36px;
     width: row.preferred-width;
@@ -764,7 +817,7 @@ component OptionsButton inherits Rectangle {
         }
 
         Text {
-            text: "Optionen";
+            text: I18n.t.options;
             color: Theme.text;
             font-size: 13px;
             font-weight: 600;
@@ -784,7 +837,7 @@ component OptionsButton inherits Rectangle {
         x: root.width - self.width;
         y: root.height + 8px;
         width: 340px;
-        height: 312px;
+        height: 384px;
         Rectangle {
             background: Theme.card-hi;
             border-radius: 14px;
@@ -800,7 +853,7 @@ component OptionsButton inherits Rectangle {
                     spacing: 12px;
                     Text {
                         horizontal-stretch: 1;
-                        text: "Lautstärke";
+                        text: I18n.t.volume;
                         color: Theme.text;
                         font-size: 13px;
                         font-weight: 700;
@@ -816,8 +869,8 @@ component OptionsButton inherits Rectangle {
                 }
 
                 OptionRow {
-                    title: "Schubknallen";
-                    desc: "Knallen und Knistern im Auspuff beim Gaswegnehmen und am Begrenzer";
+                    title: I18n.t.pops;
+                    desc: I18n.t.pops-desc;
                     Switch {
                         on <=> root.pops;
                         toggled => {
@@ -827,8 +880,8 @@ component OptionsButton inherits Rectangle {
                 }
 
                 OptionRow {
-                    title: "Drehzahlbegrenzer";
-                    desc: "Ohne Begrenzer kann der Motor überdrehen und platzen";
+                    title: I18n.t.limiter;
+                    desc: I18n.t.limiter-desc;
                     Switch {
                         on <=> root.limiter;
                         toggled => {
@@ -842,24 +895,42 @@ component OptionsButton inherits Rectangle {
                     VerticalLayout {
                         spacing: 2px;
                         Text {
-                            text: "Turbo-Geräusch";
+                            text: I18n.t.turbo-sound;
                             color: Theme.text;
                             font-size: 13px;
                             font-weight: 700;
                         }
 
                         Text {
-                            text: root.has-turbo ? "Pfeifen, und was beim Gaswegnehmen passiert" : "Wirkt nur bei Turbomotoren";
+                            text: root.has-turbo ? I18n.t.turbo-sound-desc : I18n.t.turbo-sound-none;
                             color: Theme.muted;
                             font-size: 11px;
                         }
                     }
 
                     Segmented {
-                        options: ["Aus", "Pssh", "Stututu"];
+                        options: I18n.t.turbo-sounds;
                         selected <=> root.turbo-sound;
                         picked => {
                             root.edited();
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: I18n.t.language;
+                        color: Theme.text;
+                        font-size: 13px;
+                        font-weight: 700;
+                    }
+
+                    Segmented {
+                        options: root.languages;
+                        selected <=> root.language;
+                        picked(i) => {
+                            root.language-edited(i);
                         }
                     }
                 }
@@ -1070,7 +1141,7 @@ component Explosion inherits Rectangle {
             alignment: center;
             spacing: 10px;
             Text {
-                text: "Neuen Motor einbauen";
+                text: I18n.t.new-engine;
                 color: #1a1206;
                 font-size: 14px;
                 font-weight: 700;
@@ -1169,7 +1240,7 @@ component MotorView inherits Rectangle {
             }
 
             Text {
-                text: "3D-Motoransicht";
+                text: I18n.t.view-title;
                 color: Theme.text;
                 font-size: 22px;
                 font-weight: 800;
@@ -1177,7 +1248,7 @@ component MotorView inherits Rectangle {
             }
 
             Text {
-                text: "Kurbelwelle, Pleuel, Kolben und Ventile, live und synchron zum Sound";
+                text: I18n.t.view-desc;
                 color: Theme.muted;
                 font-size: 13px;
                 horizontal-alignment: center;
@@ -1224,7 +1295,7 @@ component MotorView inherits Rectangle {
         height: self.preferred-height;
         spacing: 2px;
         Caption {
-            text: "MOTOR";
+            text: I18n.t.engine;
         }
 
         Text {
@@ -1243,7 +1314,7 @@ component MotorView inherits Rectangle {
         Text {
             visible: root.has-3d;
             // One instruction per line, so the hint stays narrow and clear of the engine.
-            text: "Ziehen: drehen\nMausrad: zoomen\nDoppelklick: Ansicht zurücksetzen";
+            text: I18n.t.view-controls;
             color: Theme.muted.with-alpha(0.7);
             font-size: 11px;
         }
@@ -1282,13 +1353,13 @@ component MotorView inherits Rectangle {
                 alignment: center;
                 HorizontalLayout {
                     Caption {
-                        text: "DREHZAHL";
+                        text: I18n.t.rpm;
                         horizontal-stretch: 1;
                         vertical-alignment: center;
                     }
 
                     Text {
-                        text: round(root.rpm) + " U/min";
+                        text: round(root.rpm) + " " + I18n.t.rpm-unit;
                         color: root.limiter-blink ? Theme.red : Theme.text;
                         font-size: 18px;
                         font-weight: 800;
@@ -1446,7 +1517,6 @@ export component AppWindow inherits Window {
     in-out property <int> view;
     in property <image> scene;
     in property <bool> has-3d;
-    in property <string> scene-note: "Die 3D-Ansicht braucht eine Grafikkarte mit Vulkan, Metal, DirectX 12 oder OpenGL ES.";
     // Size and background of the engine view, for rendering it.
     out property <length> scene-width: mv.width;
     out property <length> scene-height: mv.height;
@@ -1464,12 +1534,18 @@ export component AppWindow inherits Window {
     in-out property <int> turbo-sound: 1;
     in property <bool> has-turbo;
 
+    // Languages for the language switch, and the one in use.
+    in property <[string]> languages;
+    in-out property <int> language;
+    callback language-changed(int);
+
     in property <string> info-layout;
     in property <string> info-disp;
     in property <string> info-power;
     in property <string> info-torque;
     in property <string> info-redline;
     in property <string> info-charge;
+    in property <string> info-car-label;
     in property <string> info-car;
 
     callback engine-picked(int);
@@ -1608,7 +1684,7 @@ export component AppWindow inherits Window {
                         Segmented {
                             width: 190px;
                             height: 36px;
-                            options: ["Cockpit", "Motor"];
+                            options: I18n.t.views;
                             selected <=> root.view;
                             picked => {
                                 keys.focus();
@@ -1649,6 +1725,12 @@ export component AppWindow inherits Window {
                         turbo-sound <=> root.turbo-sound;
                         has-turbo: root.has-turbo;
                         volume <=> root.volume;
+                        languages: root.languages;
+                        language <=> root.language;
+                        language-edited(i) => {
+                            root.language-changed(i);
+                            keys.focus();
+                        }
                         volume-edited(v) => {
                             root.volume-changed(v);
                         }
@@ -1694,7 +1776,7 @@ export component AppWindow inherits Window {
                                     padding: 20px;
                                     spacing: 4px;
                                     Caption {
-                                        text: "DREHZAHL";
+                                        text: I18n.t.rpm;
                                     }
 
                                     Gauge {
@@ -1708,7 +1790,7 @@ export component AppWindow inherits Window {
                                         label-div: 1000;
                                         minor-per-label: 4;
                                         readout: round(root.rpm);
-                                        unit: "U/MIN · ×1000";
+                                        unit: I18n.t.rpm-dial-unit;
                                         accent: Theme.accent;
                                         alert: root.limiter-blink;
                                     }
@@ -1725,7 +1807,7 @@ export component AppWindow inherits Window {
                                         padding: 20px;
                                         spacing: 12px;
                                         Caption {
-                                            text: "GANG";
+                                            text: I18n.t.gear;
                                         }
 
                                         HorizontalLayout {
@@ -1759,7 +1841,7 @@ export component AppWindow inherits Window {
                                             }
 
                                             Text {
-                                                text: "schalten  (alternativ I / K)";
+                                                text: I18n.t.shift;
                                                 color: Theme.muted;
                                                 font-size: 12px;
                                                 vertical-alignment: center;
@@ -1770,7 +1852,7 @@ export component AppWindow inherits Window {
                                             spacing: 6px;
                                             HorizontalLayout {
                                                 Caption {
-                                                    text: "LADEDRUCK";
+                                                    text: I18n.t.boost;
                                                     horizontal-stretch: 1;
                                                 }
 
@@ -1802,27 +1884,27 @@ export component AppWindow inherits Window {
                                         padding: 20px;
                                         spacing: 12px;
                                         Caption {
-                                            text: "PEDALE";
+                                            text: I18n.t.pedals;
                                         }
 
                                         HorizontalLayout {
                                             alignment: space-around;
                                             PedalBar {
-                                                label: "Kupplung";
+                                                label: I18n.t.clutch;
                                                 key: "Shift";
                                                 value: root.clutch;
                                                 color: Theme.speed;
                                             }
 
                                             PedalBar {
-                                                label: "Bremse";
+                                                label: I18n.t.brake;
                                                 key: "D";
                                                 value: root.brake;
                                                 color: Theme.red;
                                             }
 
                                             PedalBar {
-                                                label: "Gas";
+                                                label: I18n.t.throttle;
                                                 key: "Space";
                                                 value: root.throttle;
                                                 color: Theme.green;
@@ -1862,7 +1944,7 @@ export component AppWindow inherits Window {
                     visible: root.view == 1;
                     scene: root.scene;
                     has-3d: root.has-3d;
-                    note: root.scene-note;
+                    note: I18n.t.view-missing;
                     orbit(dx, dy) => {
                         root.orbit(dx, dy);
                     }
@@ -1897,37 +1979,37 @@ export component AppWindow inherits Window {
                     padding-right: 24px;
                     spacing: 26px;
                     InfoItem {
-                        label: "BAUART";
+                        label: I18n.t.layout;
                         value: root.info-layout;
                     }
 
                     InfoItem {
-                        label: "HUBRAUM";
+                        label: I18n.t.displacement;
                         value: root.info-disp;
                     }
 
                     InfoItem {
-                        label: "LEISTUNG";
+                        label: I18n.t.power;
                         value: root.info-power;
                     }
 
                     InfoItem {
-                        label: "DREHMOMENT";
+                        label: I18n.t.torque;
                         value: root.info-torque;
                     }
 
                     InfoItem {
-                        label: "MAX. DREHZAHL";
+                        label: I18n.t.redline;
                         value: root.info-redline;
                     }
 
                     InfoItem {
-                        label: "AUFLADUNG";
+                        label: I18n.t.induction;
                         value: root.info-charge;
                     }
 
                     InfoItem {
-                        label: "FAHRZEUG";
+                        label: root.info-car-label;
                         value: root.info-car;
                     }
 

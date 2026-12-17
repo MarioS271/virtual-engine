@@ -1,76 +1,77 @@
 # Virtual Engine
 
-Echtzeit-Motorsimulation mit live erzeugtem Motorsound und 3D-Ansicht des laufenden Motors.
+Real-time engine simulator with engine sound synthesized live and a 3D view of the running engine.
 
-Physik und Klang laufen im Audio-Callback mit 48 kHz auf demselben Takt: Jeder Zylinder erzeugt seinen Auspuffschlag beim simulierten Kurbelwinkel. Dadurch folgen Drehzahl, Zündfolge und Klang der Kurbelwelle exakt, vom Leerlauf bis zum Begrenzer.
+Physics and sound run in the audio callback at 48 kHz on the same clock: each cylinder fires its exhaust pulse at the simulated crank angle. Engine speed, firing order and sound therefore follow the crankshaft exactly, from idle to the limiter.
 
-## Funktionen
+## Features
 
-- **Cockpit:** Drehzahlmesser und eine zweite Anzeige für das, was das Getriebe antreibt (Tacho beim Auto, Propellerdrehzahl beim Flugmotor), Ganganzeige mit Schaltblitzen, Ladedruck, Pedalanzeige
-- **Motor-Ansicht (3D):**
-  - Kurbelwelle, Pleuel, Kolben, Ventile, Nockenwellen, Krümmer und Turbolader, synchron zum Sound
-  - Brennraum mit Ansaugladung, Zündfunke und Flamme
-  - Krümmer, die unter Last glühen
-  - Bewegungsunschärfe bei hoher Drehzahl
-- **Zehn Motoren**, jeder mit eigenem Getriebe, Klang und Antrieb: ein Fahrzeug oder ein Propeller auf dem Prüfstand
-- **Zeitlupe** bis 1/100: Die Simulation läuft langsamer, jeder einzelne Zündschlag klingt dabei echt. Pedale reagieren in Echtzeit.
-- **Optionen:** Schubknallen, Drehzahlbegrenzer, Turbo-Geräusch (Aus, Abblasventil „Pssh“, Verdichterpumpen „Stututu“)
-- **Motorschaden:** Über der kritischen Drehzahl hält der Motor einen Moment durch (gut eine halbe Sekunde, kürzer je weiter darüber) und zittert in der 3D-Ansicht immer stärker. Fällt die Drehzahl rechtzeitig wieder darunter, erholt er sich; sonst explodiert er. Ventiltrieb, Krümmer, Zündkerzen, Ansaugung und Splitter fliegen dann in alle Richtungen und fehlen danach am Motor, die Oberfläche ist verkohlt. Ein neuer Motor ist mit `R` eingebaut.
+- **Cockpit:** rev counter and a second gauge for whatever the gearbox drives (speedometer for a car, propeller speed for the aero engine), gear indicator with shift lights, boost gauge, pedal display
+- **Engine view (3D):**
+  - crankshaft, rods, pistons, valves, camshafts, headers and turbochargers, in sync with the sound
+  - combustion chamber with intake charge, spark and flame
+  - headers that glow under load
+  - motion blur at high engine speed
+- **Ten engines**, each with its own gearbox, sound and load: a vehicle, or a propeller on a test stand
+- **Slow motion** down to 1/100: the simulation runs slower while every single firing pulse still sounds real. The pedals respond in real time.
+- **Options:** overrun pops, rev limiter, turbo sound (off, blow-off valve "Pssh", compressor surge "Stututu")
+- **Language:** English or German, switchable under Options. The app starts in English unless the system language is German (`LC_ALL`, `LC_MESSAGES` or `LANG`).
+- **Engine failure:** above the critical engine speed the engine holds out for a moment (a little over half a second, shorter the further over) and trembles more and more in the 3D view. If the speed drops back below in time, it recovers; otherwise it explodes. Valvetrain, headers, spark plugs, intake and shrapnel fly off in all directions and are missing from the engine afterwards, and the surface is charred. `R` fits a new engine.
 
-## Motoren
+## Engines
 
-| Motor | Bauart |
+| Engine | Layout |
 |---|---|
-| R3 1.0 Turbo | Reihe, 3 Zylinder |
-| R4 2.0 Sauger | Reihe, 4 Zylinder |
-| R4 2.0 Diesel | Reihe, 4 Zylinder, Turbo |
-| Boxer 4 2.5 Turbo | Boxer, 4 Zylinder, ungleich lange Krümmer |
-| R6 3.0 Biturbo | Reihe, 6 Zylinder |
-| V8 6.2 Crossplane | V8 90°, Crossplane-Kurbelwelle, untenliegende Nockenwelle |
-| V8 3.9 Flatplane | V8 90°, Flatplane-Kurbelwelle |
-| V10 5.2 Sauger | V10 90°, Hubzapfenversatz |
-| V12 6.5 Sauger | V12 60° |
-| Stern 7 7.0 Flugmotor | Sternmotor, 7 Zylinder, luftgekühlt, Haupt- und Nebenpleuel; treibt über das Getriebe einen Holzpropeller auf einem Prüfstand an |
+| I3 1.0 Turbo | Inline, 3 cylinders |
+| I4 2.0 NA | Inline, 4 cylinders |
+| I4 2.0 Diesel | Inline, 4 cylinders, turbo |
+| Flat-4 2.5 Turbo | Flat, 4 cylinders, unequal-length headers |
+| I6 3.0 Twin-Turbo | Inline, 6 cylinders |
+| V8 6.2 Crossplane | V8 90°, crossplane crank, cam-in-block |
+| V8 3.9 Flat-Plane | V8 90°, flat-plane crank |
+| V10 5.2 NA | V10 90°, split crank pins |
+| V12 6.5 NA | V12 60° |
+| Radial 7 7.0 Aero | Radial, 7 cylinders, air-cooled, master and articulated rods; drives a wooden propeller on a test stand through the gearbox |
 
-## Steuerung
+## Controls
 
-Die Belegung ist für zwei Hände auf einer 60%-Tastatur ausgelegt.
+The layout is made for two hands on a 60% keyboard.
 
-| Taste | Funktion |
+| Key | Action |
 |---|---|
-| `Leertaste` | Gas |
-| `Shift` | Kupplung |
-| `D` | Bremse |
-| `↑` / `I` | Hochschalten (Kupplung getreten) |
-| `↓` / `K` | Runterschalten (Kupplung getreten) |
-| `E` | Zündung an / aus |
-| `R` | Neuen Motor einbauen |
-| `,` / `.` | Zeitlupe langsamer / schneller |
-| `M` | Cockpit / Motor-Ansicht umschalten |
+| `Space` | Throttle |
+| `Shift` | Clutch |
+| `D` | Brake |
+| `↑` / `I` | Shift up (clutch pressed) |
+| `↓` / `K` | Shift down (clutch pressed) |
+| `E` | Ignition on / off |
+| `R` | Fit a new engine |
+| `,` / `.` | Slow motion slower / faster |
+| `M` | Switch between cockpit and engine view |
 
-In der Motor-Ansicht dreht Ziehen mit der Maus die Kamera, das Mausrad zoomt, ein Doppelklick setzt die Ansicht zurück.
+In the engine view, dragging with the mouse rotates the camera, the scroll wheel zooms and a double-click resets the view.
 
-## Herunterladen
+## Download
 
-Fertige Programme für Linux (x86_64), Windows (x86_64) und macOS (Apple Silicon) gibt es unter [Releases](https://github.com/MarioS271/virtual-engine/releases). Jeder Stand von `main` wird dort automatisch veröffentlicht; das oberste Release ist das neueste.
+Ready-to-run builds for Linux (x86_64), Windows (x86_64) and macOS (Apple Silicon) are on the [Releases](https://github.com/MarioS271/virtual-engine/releases) page. Every state of `main` is published there automatically; the top release is the newest.
 
-- **Windows:** Zip entpacken, `virtual-engine.exe` starten.
-- **Linux:** Archiv entpacken, `./virtual-engine` starten. Gebraucht wird die ALSA-Bibliothek (`libasound2`), die auf den meisten Systemen schon installiert ist.
-- **macOS:** Archiv entpacken. Das Programm ist nicht signiert; vor dem ersten Start einmal `xattr -d com.apple.quarantine virtual-engine` im entpackten Ordner ausführen, dann `./virtual-engine` starten.
+- **Windows:** unpack the zip and run `virtual-engine.exe`.
+- **Linux:** unpack the archive and run `./virtual-engine`. It needs the ALSA library (`libasound2`), which most systems already have.
+- **macOS:** unpack the archive. The program is not signed; before the first start, run `xattr -d com.apple.quarantine virtual-engine` once in the unpacked folder, then run `./virtual-engine`.
 
-## Bauen und starten
+## Building and running
 
-Voraussetzungen:
+Requirements:
 
-- Rust 1.95 oder neuer
-- Unter Linux die ALSA-Entwicklungsdateien, z. B. `sudo apt install libasound2-dev` (Debian/Ubuntu) oder `sudo dnf install alsa-lib-devel` (Fedora)
-- Für die 3D-Ansicht eine Grafikkarte mit Vulkan, Metal, DirectX 12 oder OpenGL ES. Ohne sie zeigt die Motor-Ansicht einen Hinweis, der Rest funktioniert normal.
+- Rust 1.95 or newer
+- On Linux, the ALSA development files, e.g. `sudo apt install libasound2-dev` (Debian/Ubuntu) or `sudo dnf install alsa-lib-devel` (Fedora)
+- For the 3D view, a graphics card with Vulkan, Metal, DirectX 12 or OpenGL ES. Without one, the engine view shows a notice and everything else works normally.
 
 ```sh
 cargo run --release
 ```
 
-Ohne Audiogerät läuft die Simulation stumm weiter; unten im Fenster erscheint dann ein Hinweis.
+Without an audio device the simulation keeps running silently, and a notice appears at the bottom of the window.
 
 ## Tests
 
@@ -78,14 +79,14 @@ Ohne Audiogerät läuft die Simulation stumm weiter; unten im Fenster erscheint 
 cargo test --release
 ```
 
-Die 3D-Ansicht lässt sich ohne Fenster in PNG-Bilder rendern:
+The 3D view can be rendered into PNG images without opening a window:
 
 ```sh
-VE_SNAP_DIR=/pfad/zum/ordner cargo test --release snapshots -- --ignored
+VE_SNAP_DIR=/path/to/folder cargo test --release snapshots -- --ignored
 ```
 
-`VE_SNAP_ONLY=v8` rendert nur die Bilder, deren Name mit `v8` beginnt.
+`VE_SNAP_ONLY=v8` renders only the images whose name starts with `v8`.
 
-## Lizenz
+## License
 
-GNU General Public License, Version 3 oder neuer. Der vollständige Text steht in [LICENSE](LICENSE).
+GNU General Public License, version 3 or later. The full text is in [LICENSE](LICENSE).
