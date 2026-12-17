@@ -74,6 +74,8 @@ pub struct Shared {
     pub limiter_on: AtomicBool,
     /// Gear changes without the clutch: the simulation works the clutch itself.
     pub quickshift_on: AtomicBool,
+    /// Traction control: takes engine torque away while the tyres spin.
+    pub traction_on: AtomicBool,
     pub turbo_sound: AtomicI32,
     /// Simulation seconds per real second (1 = real time, 0.05 = 1/20 slow motion).
     pub time_scale: AtomicF32,
@@ -119,6 +121,7 @@ impl Shared {
         s.blown_time.store(-1.0);
         s.pops_on.store(true, Relaxed);
         s.limiter_on.store(true, Relaxed);
+        s.traction_on.store(true, Relaxed);
         s.turbo_sound.store(TurboSound::BlowOff as i32, Relaxed);
         s
     }

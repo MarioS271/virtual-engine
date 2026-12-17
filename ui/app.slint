@@ -19,6 +19,8 @@ export struct UiText {
     pops-desc: string,
     limiter: string,
     limiter-desc: string,
+    traction: string,
+    traction-desc: string,
     quickshift: string,
     quickshift-desc: string,
     turbo-sound: string,
@@ -786,6 +788,7 @@ component TimeControl inherits Rectangle {
 component OptionsButton inherits Rectangle {
     in-out property <bool> pops;
     in-out property <bool> limiter;
+    in-out property <bool> traction;
     in-out property <bool> quickshift;
     in-out property <int> turbo-sound;
     in property <bool> has-turbo;
@@ -840,7 +843,7 @@ component OptionsButton inherits Rectangle {
         x: root.width - self.width;
         y: root.height + 8px;
         width: 340px;
-        height: 448px;
+        height: 512px;
         Rectangle {
             background: Theme.card-hi;
             border-radius: 14px;
@@ -887,6 +890,17 @@ component OptionsButton inherits Rectangle {
                     desc: I18n.t.limiter-desc;
                     Switch {
                         on <=> root.limiter;
+                        toggled => {
+                            root.edited();
+                        }
+                    }
+                }
+
+                OptionRow {
+                    title: I18n.t.traction;
+                    desc: I18n.t.traction-desc;
+                    Switch {
+                        on <=> root.traction;
                         toggled => {
                             root.edited();
                         }
@@ -1545,6 +1559,7 @@ export component AppWindow inherits Window {
     in property <float> boom-t: -1;
     in-out property <bool> pops-enabled: true;
     in-out property <bool> limiter-enabled: true;
+    in-out property <bool> traction-enabled: true;
     in-out property <bool> quickshift-enabled: false;
     in-out property <int> turbo-sound: 1;
     in property <bool> has-turbo;
@@ -1737,6 +1752,7 @@ export component AppWindow inherits Window {
                     OptionsButton {
                         pops <=> root.pops-enabled;
                         limiter <=> root.limiter-enabled;
+                        traction <=> root.traction-enabled;
                         quickshift <=> root.quickshift-enabled;
                         turbo-sound <=> root.turbo-sound;
                         has-turbo: root.has-turbo;

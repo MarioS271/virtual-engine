@@ -54,6 +54,8 @@ fn ui_text(lang: Lang) -> UiText {
         pops_desc: t("Knallen und Knistern im Auspuff beim Gaswegnehmen und am Begrenzer", "Pops and crackles from the exhaust when lifting off and on the limiter"),
         limiter: t("Drehzahlbegrenzer", "Rev limiter"),
         limiter_desc: t("Ohne Begrenzer kann der Motor überdrehen und platzen", "Without the limiter the engine can overrev and blow up"),
+        traction: t("Traktionskontrolle", "Traction control"),
+        traction_desc: t("Nimmt Leistung weg, wenn die Räder durchdrehen. Aus: Burnouts", "Takes power away when the wheels spin. Off: burnouts"),
         quickshift: t("Quickshifter", "Quickshifter"),
         quickshift_desc: t(
             "Gangwechsel ohne Kupplung, mit Zündunterbrechung und Zwischengas. Zum Anfahren braucht es die Kupplung",
@@ -287,6 +289,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             shared.pops_on.store(ui.get_pops_enabled(), Relaxed);
             shared.limiter_on.store(ui.get_limiter_enabled(), Relaxed);
             shared.quickshift_on.store(ui.get_quickshift_enabled(), Relaxed);
+            shared.traction_on.store(ui.get_traction_enabled(), Relaxed);
             shared.turbo_sound.store(ui.get_turbo_sound(), Relaxed);
         }
     });

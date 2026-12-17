@@ -62,6 +62,8 @@ struct State {
     queued_shifts: i32,
     /// Simulation seconds before the quickshifter takes the next gear change.
     shift_rest: f32,
+    /// Share of the engine's torque the traction control allows, 0..1.
+    tc: f32,
 }
 
 /// Pause after a quickshift before the next one starts, in simulation seconds. Without it a
@@ -111,6 +113,7 @@ struct Options {
     pops: bool,
     limiter: bool,
     quickshift: bool,
+    traction: bool,
 }
 
 pub struct Sim {
@@ -133,7 +136,7 @@ impl Sim {
         let specs = engines::all();
         let idx = shared.engine.load(Relaxed).min(specs.len() - 1);
         let synth = Synth::new(&specs[idx], fs);
-        let opts = Options { pops: true, limiter: true, quickshift: false };
+        let opts = Options { pops: true, limiter: true, quickshift: false, traction: true };
         let mut sim = Self { shared, specs, idx, fs, dt: 1.0 / fs, st: State::default(), synth, opts, scale: 1.0, time: 0.0 };
         sim.reset();
         sim
@@ -141,7 +144,7 @@ impl Sim {
 
     /// Fresh car, standing in neutral, engine being started.
     fn reset(&mut self) {
-        self.st = State { cranking: true, idle_i: 0.12, ..State::default() };
+        self.st = State { cranking: true, idle_i: 0.12, tc: 1.0, ..State::default() };
     }
 
     fn spec(&self) -> &EngineSpec {
@@ -160,7 +163,7 @@ impl Sim {
         if sh.repair.swap(false, Relaxed) && self.st.blown {
             self.reset();
         }
-        self.opts = Options { pops: sh.pops_on.load(Relaxed), limiter: sh.limiter_on.load(Relaxed), quickshift: sh.quickshift_on.load(Relaxed) };
+        self.opts = Options { pops: sh.pops_on.load(Relaxed), limiter: sh.limiter_on.load(Relaxed), quickshift: sh.quickshift_on.load(Relaxed), traction: sh.traction_on.load(Relaxed) };
         self.synth.turbo_sound = TurboSound::from_i32(sh.turbo_sound.load(Relaxed));
         self.scale = sh.time_scale.load().clamp(0.001, 1.0);
         self.synth.set_time_scale(self.scale);
@@ -413,20 +416,38 @@ impl Sim {
             1.0
         };
 
+        let load = &e.load;
+        let eng = engagement(s.clutch.max(s.clutch_auto));
+
+        // Traction control: while the tyres spin (the clutch holds, but the engine runs ahead of
+        // the wheels because they cannot take its torque), it takes torque away until they grip.
+        let wheelspin = if self.opts.traction && s.gear > 0 {
+            let ratio = e.gearbox.ratio(s.gear);
+            let w_d = s.w_out * ratio;
+            let tyre_limited = e.clutch_capacity() * eng > load.grip() / ratio;
+            // Relative slip; at low speed a margin of some 1000 rpm, so it does not bog the
+            // engine down when pulling away.
+            if tyre_limited { (s.omega - w_d) / w_d.max(110.0) } else { 0.0 }
+        } else {
+            0.0
+        };
+        // It lets the tyres slip a few percent, where they grip best.
+        let tc_target = (1.0 - (wheelspin - 0.03) * 20.0).clamp(0.0, 1.0);
+        let tau = if tc_target < s.tc { 0.02 } else { 0.15 };
+        s.tc += (tc_target - s.tc) * (dt / tau).min(1.0);
+
         // Engine torque
         let fric = e.friction(rpm);
         let pump = e.pumping(rpm) * (1.0 - s.map);
         let spin = (s.omega / 20.0).min(1.0);
-        let t_comb = if combust { (e.torque_at(rpm) + fric) * s.map * turbo_factor } else { 0.0 };
+        let t_comb = if combust { (e.torque_at(rpm) + fric) * s.map * turbo_factor * s.tc } else { 0.0 };
         // A destroyed engine seizes.
         let t_seize = if s.blown { 3.0 * e.max_torque() * (s.omega / 5.0).min(1.0) } else { 0.0 };
         let t_e = t_comb + t_start - (fric + pump) * spin - t_seize;
 
         // Drivetrain. The clutch transmits whatever torque keeps both sides at the same speed,
         // up to its capacity; beyond that it slips. The load is seen through the gear ratio.
-        let load = &e.load;
         let t_load = load.drag(s.w_out, s.brake);
-        let eng = engagement(s.clutch.max(s.clutch_auto));
         let (t_clutch, ratio) = if s.gear > 0 {
             let ratio = e.gearbox.ratio(s.gear);
             let i_d = load.inertia() / (ratio * ratio);
@@ -634,6 +655,32 @@ mod tests {
             flame = flame.max(r.sh.flames[0].load()).max(r.sh.flames[1].load());
         }
         assert!(flame > 0.3, "no flames on overrun: {flame}");
+    }
+
+    /// Full throttle in first gear: with traction control the engine stays with the wheels, so
+    /// on the limiter the car stops gaining speed. Without it the tyres spin up to the limiter
+    /// while the car is still slow.
+    #[test]
+    fn traction_control_keeps_engine_with_wheels() {
+        for traction in [true, false] {
+            let mut r = Run::new(5);
+            r.sh.traction_on.store(traction, Relaxed);
+            r.run(3.0);
+            r.sh.clutch.store(1.0);
+            r.run(0.3);
+            r.sh.shift.store(1, Relaxed);
+            r.sh.gas.store(1.0);
+            r.run(0.3);
+            r.sh.clutch.store(0.0);
+            r.run(1.5);
+            let wheels = r.sh.out_speed.load() * r.sim.spec().gearbox.ratio(1) * RAD_TO_RPM;
+            let slip = r.rpm() / wheels - 1.0;
+            if traction {
+                assert!(slip < 0.08, "engine {} rpm, wheels {wheels} rpm", r.rpm());
+            } else {
+                assert!(slip > 0.5, "no wheelspin without traction control: engine {} rpm, wheels {wheels} rpm", r.rpm());
+            }
+        }
     }
 
     #[test]
