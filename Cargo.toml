@@ -11,6 +11,11 @@ gilrs = "0.11.2"
 glam = { version = "0.34.3", features = ["bytemuck"] }
 slint = { version = "1.19.1", features = ["unstable-wgpu-30", "renderer-femtovg-wgpu"] }
 
+# The simulation runs once per sample at 48 kHz; unoptimized it cannot keep up with the audio
+# device and the sound breaks up, so debug builds are optimized too (debug info stays).
+[profile.dev]
+opt-level = 3
+
 [build-dependencies]
 slint-build = "1.19.1"
 
