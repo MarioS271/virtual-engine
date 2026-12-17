@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="470" viewBox="0 0 1160 470" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<rect width="1160" height="470" rx="16" fill="#15171c"/>
+<g transform="translate(0 -78)">
+<g transform="translate(81.2 40.6) scale(0.86)">
+<rect x="388.0" y="92" width="84" height="44" rx="14" fill="#f87171" fill-opacity="0.25" stroke="#f87171" stroke-width="2"/>
+<rect x="688.0" y="92" width="84" height="44" rx="14" fill="#4ade80" fill-opacity="0.25" stroke="#4ade80" stroke-width="2"/>
+<rect x="378.0" y="128" width="124" height="26" rx="12" fill="#60a5fa" fill-opacity="0.25" stroke="#60a5fa" stroke-width="2"/>
+<rect x="658.0" y="128" width="124" height="26" rx="12" fill="#60a5fa" fill-opacity="0.25" stroke="#60a5fa" stroke-width="2"/>
+<text x="430.0" y="116" font-size="12" font-weight="700" text-anchor="middle" fill="#e5e7eb">LT</text>
+<text x="730.0" y="116" font-size="12" font-weight="700" text-anchor="middle" fill="#e5e7eb">RT</text>
+<path d="M 460.0 150 C 520.0 140, 640.0 140, 700.0 150 C 770.0 160, 802.0 200, 822.0 280 C 846.0 370, 846.0 430, 802.0 448 C 764.0 462, 732.0 436, 712.0 400 C 692.0 364, 672.0 352, 650.0 352 L 510.0 352 C 488.0 352, 468.0 364, 448.0 400 C 428.0 436, 396.0 462, 358.0 448 C 314.0 430, 314.0 370, 338.0 280 C 358.0 200, 390.0 160, 460.0 150 Z" fill="#2a2e36" stroke="#3d424d" stroke-width="2"/>
+<text x="440.0" y="146" font-size="12" font-weight="700" text-anchor="middle" fill="#e5e7eb">LB</text>
+<text x="720.0" y="146" font-size="12" font-weight="700" text-anchor="middle" fill="#e5e7eb">RB</text>
+<circle cx="450.0" cy="226" r="36" fill="#1d2026" stroke="#3d424d" stroke-width="2"/>
+<circle cx="450.0" cy="226" r="24" fill="#fbbf24" fill-opacity="0.25" stroke="#fbbf24" stroke-width="2"/>
+<path d="M 443.0 228 L 450.0 236 L 457.0 228" fill="none" stroke="#fbbf24" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="642.0" cy="296" r="36" fill="#1d2026" stroke="#3d424d" stroke-width="2"/>
+<path d="M 618.0 296 A 24 24 0 0 1 666.0 296 Z" fill="#4ade80" fill-opacity="0.25" stroke="#4ade80" stroke-width="2"/>
+<path d="M 618.0 296 A 24 24 0 0 0 666.0 296 Z" fill="#f87171" fill-opacity="0.25" stroke="#f87171" stroke-width="2"/>
+<path d="M 636.0 290 L 642.0 283 L 648.0 290" fill="none" stroke="#4ade80" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 636.0 302 L 642.0 309 L 648.0 302" fill="none" stroke="#f87171" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="507.0" y="263" width="22" height="24" rx="3" fill="#60a5fa" fill-opacity="0.25" stroke="#60a5fa" stroke-width="2"/>
+<rect x="507.0" y="305" width="22" height="24" rx="3" fill="#60a5fa" fill-opacity="0.25" stroke="#60a5fa" stroke-width="2"/>
+<rect x="485.0" y="285" width="24" height="22" rx="3" fill="#2dd4bf" fill-opacity="0.25" stroke="#2dd4bf" stroke-width="2"/>
+<rect x="527.0" y="285" width="24" height="22" rx="3" fill="#2dd4bf" fill-opacity="0.25" stroke="#2dd4bf" stroke-width="2"/>
+<circle cx="710.0" cy="196" r="14" fill="#2dd4bf" fill-opacity="0.25" stroke="#2dd4bf" stroke-width="2"/>
+<text x="710.0" y="200.5" font-size="13" font-weight="700" text-anchor="middle" fill="#f3f4f6">Y</text>
+<circle cx="680.0" cy="226" r="14" fill="#3a3f4a"/>
+<text x="680.0" y="230.5" font-size="12" text-anchor="middle" fill="#6b7280">X</text>
+<circle cx="740.0" cy="226" r="14" fill="#3a3f4a"/>
+<text x="740.0" y="230.5" font-size="12" text-anchor="middle" fill="#6b7280">B</text>
+<circle cx="710.0" cy="256" r="14" fill="#3a3f4a"/>
+<text x="710.0" y="260.5" font-size="12" text-anchor="middle" fill="#6b7280">A</text>
+<rect x="527.0" y="220" width="26" height="13" rx="6.5" fill="#c084fc" fill-opacity="0.25" stroke="#c084fc" stroke-width="2"/>
+<rect x="607.0" y="220" width="26" height="13" rx="6.5" fill="#c084fc" fill-opacity="0.25" stroke="#c084fc" stroke-width="2"/>
+<circle cx="580.0" cy="190" r="13" fill="#3a3f4a"/>
+</g>
+<polyline points="451.0,126.6 250.0,126.6" fill="none" stroke="#6b7280" stroke-width="1.2"/>
+<circle cx="451.0" cy="126.6" r="3" fill="#9ca3af"/>
+<text x="242.0" y="131.6" font-size="14" text-anchor="end"><tspan font-weight="700" fill="#f87171">LT</tspan><tspan fill="#e5e7eb" dx="8">Brake</tspan></text>
+<polyline points="423.5,161.9 250.0,161.9" fill="none" stroke="#6b7280" stroke-width="1.2"/>
+<circle cx="423.5" cy="161.9" r="3" fill="#9ca3af"/>
+<text x="242.0" y="166.9" font-size="14" text-anchor="end"><tspan font-weight="700" fill="#60a5fa">LB</tspan><tspan fill="#e5e7eb" dx="8">Shift down</tspan></text>
+<polyline points="447.6,235.0 250.0,235.0" fill="none" stroke="#6b7280" stroke-width="1.2"/>
+<circle cx="447.6" cy="235.0" r="3" fill="#9ca3af"/>
+<text x="242.0" y="240.0" font-size="14" text-anchor="end"><tspan font-weight="700" fill="#fbbf24">Left stick ↓</tspan><tspan fill="#e5e7eb" dx="8">Clutch</tspan></text>
+<polyline points="526.7,271.9 250.0,271.9" fill="none" stroke="#6b7280" stroke-width="1.2"/>
+<circle cx="526.7" cy="271.9" r="3" fill="#9ca3af"/>
+<text x="242.0" y="276.9" font-size="14" text-anchor="end"><tspan font-weight="700" fill="#60a5fa">D-pad ↑ / ↓</tspan><tspan fill="#e5e7eb" dx="8">Shift up / down</tspan></text>
+<polyline points="503.5,295.2 479.5,331.2 250.0,331.2" fill="none" stroke="#6b7280" stroke-width="1.2"/>
+<circle cx="503.5" cy="295.2" r="3" fill="#9ca3af"/>
+<text x="242.0" y="336.2" font-size="14" font-weight="700" text-anchor="end" fill="#2dd4bf">D-pad ← / →</text>
+<text x="242.0" y="354.2" font-size="14" text-anchor="end" fill="#e5e7eb">Slow motion slower / faster</text>
+<polyline points="709.0,126.6 910.0,126.6" fill="none" stroke="#6b7280" stroke-width="1.2"/>
+<circle cx="709.0" cy="126.6" r="3" fill="#9ca3af"/>
+<text x="918.0" y="131.6" font-size="14" text-anchor="start"><tspan font-weight="700" fill="#4ade80">RT</tspan><tspan fill="#e5e7eb" dx="8">Throttle</tspan></text>
+<polyline points="736.5,161.9 910.0,161.9" fill="none" stroke="#6b7280" stroke-width="1.2"/>
+<circle cx="736.5" cy="161.9" r="3" fill="#9ca3af"/>
+<text x="918.0" y="166.9" font-size="14" text-anchor="start"><tspan font-weight="700" fill="#60a5fa">RB</tspan><tspan fill="#e5e7eb" dx="8">Shift up</tspan></text>
+<polyline points="703.8,209.2 910.0,209.2" fill="none" stroke="#6b7280" stroke-width="1.2"/>
+<circle cx="703.8" cy="209.2" r="3" fill="#9ca3af"/>
+<text x="918.0" y="214.2" font-size="14" text-anchor="start"><tspan font-weight="700" fill="#2dd4bf">Y</tspan><tspan fill="#e5e7eb" dx="8">Cockpit / engine view</tspan></text>
+<polyline points="654.0,295.2 910.0,295.2" fill="none" stroke="#6b7280" stroke-width="1.2"/>
+<circle cx="654.0" cy="295.2" r="3" fill="#9ca3af"/>
+<text x="918.0" y="300.2" font-size="14" text-anchor="start"><tspan font-weight="700" fill="#4ade80">Right stick ↑ / ↓</tspan><tspan fill="#e5e7eb" dx="8">Throttle / brake</tspan></text>
+<polyline points="545.6,241.0 545.6,490 525.6,490" fill="none" stroke="#6b7280" stroke-width="1.2"/>
+<circle cx="545.6" cy="241.0" r="3" fill="#9ca3af"/>
+<text x="517.6" y="495" font-size="14" text-anchor="end"><tspan font-weight="700" fill="#c084fc">Select</tspan><tspan fill="#e5e7eb" dx="8">Fit a new engine</tspan></text>
+<polyline points="614.4,241.0 614.4,490 634.4,490" fill="none" stroke="#6b7280" stroke-width="1.2"/>
+<circle cx="614.4" cy="241.0" r="3" fill="#9ca3af"/>
+<text x="642.4" y="495" font-size="14" text-anchor="start"><tspan font-weight="700" fill="#c084fc">Start</tspan><tspan fill="#e5e7eb" dx="8">Ignition on / off</tspan></text>
+</g>
+<text x="580.0" y="452" font-size="12" text-anchor="middle" fill="#8b919c">Triggers and sticks are analog. Keyboard and controller work at the same time.</text>
+</svg>

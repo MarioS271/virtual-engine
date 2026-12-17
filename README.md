@@ -38,6 +38,8 @@ Physics and sound run in the audio callback at 48 kHz on the same clock: each cy
 
 The layout is made for two hands on a 60% keyboard.
 
+![Keyboard layout: Space throttle, Shift clutch, D brake, I and K shift up and down, E ignition, R new engine, M view, comma and period slow motion](docs/controls-keyboard.svg)
+
 | Key | Action |
 |---|---|
 | `Space` | Throttle |
@@ -55,6 +57,8 @@ In the engine view, dragging with the mouse rotates the camera, the scroll wheel
 ### Game controller
 
 Any common game controller works (Xbox, PlayStation, Switch Pro, 8BitDo and others), on Linux, Windows and macOS. Triggers and sticks are analog: the pedals go exactly as far as you press them, so you can hold the throttle at half or slip the clutch by hand. Keyboard and controller work at the same time.
+
+![Controller layout: right trigger throttle, left trigger brake, left stick down clutch, bumpers and D-pad up and down shift, D-pad left and right slow motion, Start ignition, Select new engine, Y view](docs/controls-controller.svg)
 
 | Control | Action |
 |---|---|
