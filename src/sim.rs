@@ -205,6 +205,9 @@ impl Sim {
         sh.crank.store(self.synth.crank());
         sh.firing.store(s.running && !s.limiter_cut && !s.fuel_cut && !s.shift_cut && !s.blown, Relaxed);
         sh.load.store(s.map);
+        for (pipe, flame) in sh.flames.iter().enumerate() {
+            flame.store(self.synth.flame(pipe));
+        }
         sh.gear.store(s.gear as i32, Relaxed);
         let overrev = s.omega * RAD_TO_RPM > self.spec().limiter_rpm;
         sh.limiter.store((s.limiter_cut && s.running) || (overrev && !s.blown), Relaxed);
@@ -439,7 +442,8 @@ impl Sim {
         s.omega = (s.omega + dt * (t_e - t_clutch) / e.inertia).max(0.0);
         s.w_out = (s.w_out + dt * (t_clutch * ratio - t_load) / load.inertia()).max(0.0);
 
-        let pops = if self.opts.pops && s.running && (s.fuel_cut || s.limiter_cut || shift_cut) && rpm > 0.45 * e.redline_rpm {
+        // Pops happen whether or not they are heard: the 3D view shows them as flames.
+        let pops = if s.running && (s.fuel_cut || s.limiter_cut || shift_cut) && rpm > 0.45 * e.redline_rpm {
             let fade = if s.limiter_cut { 0.5 } else { (1.0 - s.lift_time / 2.5).max(0.0) };
             e.sound.pops * fade
         } else {
@@ -458,6 +462,7 @@ impl Sim {
             shaft_rps: if s.gear > 0 && eng > 0.5 { s.w_out * e.gearbox.final_drive / TAU } else { 0.0 },
             cranking: s.cranking,
             pops,
+            pops_audible: self.opts.pops,
         };
         if let Some(b) = lift {
             self.synth.trigger_lift(b);
@@ -609,6 +614,26 @@ mod tests {
         assert_eq!(r.sh.gear.load(Relaxed), 1, "repair reset the gearbox");
         assert!(r.rpm() > 0.9 * rpm, "repair reset the engine: {rpm} -> {}", r.rpm());
         assert!(!r.sh.repair.load(Relaxed), "request left pending");
+    }
+
+    /// Lifting off at high revs pops; with the pop sound switched off the flames still show.
+    #[test]
+    fn flames_without_pop_sound() {
+        let mut r = Run::new(5);
+        r.sh.pops_on.store(false, Relaxed);
+        r.run(3.0);
+        r.sh.gas.store(1.0);
+        while r.rpm() < 0.9 * r.sim.spec().redline_rpm {
+            assert!(r.t < 10.0, "never revved up");
+            r.run(0.01);
+        }
+        r.sh.gas.store(0.0);
+        let mut flame = 0.0f32;
+        for _ in 0..100 {
+            r.run(0.01);
+            flame = flame.max(r.sh.flames[0].load()).max(r.sh.flames[1].load());
+        }
+        assert!(flame > 0.3, "no flames on overrun: {flame}");
     }
 
     #[test]

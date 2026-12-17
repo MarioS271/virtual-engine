@@ -50,6 +50,8 @@ pub struct SynthInput {
     pub cranking: bool,
     /// Probability factor for overrun pops, 0..1.
     pub pops: f32,
+    /// The pops are heard; without it they only show as flames (`Synth::flame`).
+    pub pops_audible: bool,
 }
 
 struct Cyl {
@@ -72,6 +74,8 @@ struct Pipe {
     muf_b: Biquad,
     body: Biquad,
     pop: f32,
+    /// Flame at the pipe's end from the last pops, 0..1.
+    flame: f32,
     pan_l: f32,
     pan_r: f32,
 }
@@ -104,6 +108,8 @@ pub struct Synth {
 
     clat_decay: f32,
     pop_decay: f32,
+    flame_decay: f32,
+    flame_decay_s: f32,
     clat_hp: Biquad,
     retune_ctr: u32,
     wind: OnePole,
@@ -192,6 +198,7 @@ impl Synth {
                     muf_b: Biquad::lowpass(fs, s.muffler_hz * 1.3, 0.8),
                     body: Biquad::bandpass(fs, s.body_hz, 3.0),
                     pop: 0.0,
+                    flame: 0.0,
                     pan_l: 0.5 + 0.5 * s.stereo * side,
                     pan_r: 0.5 - 0.5 * s.stereo * side,
                 }
@@ -221,6 +228,8 @@ impl Synth {
             boom_ref: 0.0,
             clat_decay: (-1.0 / (0.0015 * fs)).exp(),
             pop_decay: (-1.0 / (0.006 * fs)).exp(),
+            flame_decay: (-1.0 / (0.07 * fs)).exp(),
+            flame_decay_s: 0.0,
             clat_hp: Biquad::highpass(fs, 1500.0, 0.7),
             retune_ctr: 0,
             wind: OnePole::new(fs, 600.0),
@@ -295,6 +304,7 @@ impl Synth {
         self.scale = scale;
         self.bov_decay_s = self.bov_decay.powf(scale);
         self.grind_decay_s = self.grind_decay.powf(scale);
+        self.flame_decay_s = self.flame_decay.powf(scale);
         self.flutter_decay_s = self.flutter_decay.powf(scale);
     }
 
@@ -325,6 +335,11 @@ impl Synth {
             .collect();
     }
 
+    /// Flame at the end of exhaust pipe `pipe` from the last pops, 0..1.
+    pub fn flame(&self, pipe: usize) -> f32 {
+        self.pipes.get(pipe).map_or(0.0, |p| p.flame)
+    }
+
     pub fn trigger_grind(&mut self) {
         self.grind_env = 1.0;
     }
@@ -352,7 +367,12 @@ impl Synth {
                 c.amp = base * c.gain * jitter * rpm_gain;
                 c.clat = if i.combust { 0.3 + 0.7 * i.load } else { 0.1 };
                 if i.pops > 0.0 && self.rng.uniform() < i.pops * 0.3 {
-                    self.pipes[c.pipe].pop += 0.5 + 0.8 * self.rng.uniform();
+                    let bang = 0.5 + 0.8 * self.rng.uniform();
+                    let p = &mut self.pipes[c.pipe];
+                    if i.pops_audible {
+                        p.pop += bang;
+                    }
+                    p.flame = p.flame.max(bang / 1.3);
                 }
             } else {
                 c.age += i.dtheta_real.max(self.min_dtheta);
@@ -368,6 +388,8 @@ impl Synth {
 
         let (mut l, mut r) = (0.0, 0.0);
         for p in self.pipes.iter_mut() {
+            // A flame shoots out and dies in simulation time, so it lingers in slow motion.
+            p.flame *= self.flame_decay_s;
             let mut x = p.ring[self.ring_pos];
             p.ring[self.ring_pos] = 0.0;
             let pop = if p.pop > 1e-4 {

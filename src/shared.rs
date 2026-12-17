@@ -104,6 +104,9 @@ pub struct Shared {
     pub firing: AtomicBool,
     /// Cylinder filling, 0..1.
     pub load: AtomicF32,
+    /// Flame at the end of each exhaust pipe from overrun pops, 0..1. Shown whether or not the
+    /// pops are heard.
+    pub flames: [AtomicF32; 2],
     pub hint_code: AtomicU32,
     pub hint_seq: AtomicU32,
 }

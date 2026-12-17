@@ -137,6 +137,7 @@ impl View3d {
             turning: rpm > 30.0,
             load,
             heat: self.heat,
+            flames: [shared.flames[0].load(), shared.flames[1].load()],
             blown: (blown_time >= 0.0).then(|| (shared.sim_time.load() - blown_time).max(0.0)),
         };
 
@@ -243,7 +244,7 @@ mod snapshots {
         let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
         let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
         let specs = engines::all();
-        let idle = Pose { firing: true, turning: true, load: 0.2, heat: 0.15, blown: None };
+        let idle = Pose { firing: true, turning: true, load: 0.2, heat: 0.15, flames: [0.0; 2], blown: None };
         let still = |crank| Motion { at: Spin { crank, ..Spin::default() }, sweep: Spin::default() };
         let shots = [
             Shot { name: "r3", engine: 0, pose: idle, motion: still(100.0), yaw: YAW, pitch: PITCH, zoom: 1.0 },
@@ -261,6 +262,9 @@ mod snapshots {
             Shot { name: "radial_spin", engine: 9, pose: Pose { load: 1.0, heat: 0.6, ..idle }, motion: Motion { at: Spin::default(), sweep: Spin { crank: 150.0, turbo: 0.0, prop: 150f32.to_radians() } }, yaw: 1.2, pitch: 0.3, zoom: 1.0 },
             Shot { name: "radial_boom_0.3", engine: 9, pose: Pose { blown: Some(0.3), heat: 0.8, ..idle }, motion: still(60.0), yaw: YAW, pitch: PITCH, zoom: 1.2 },
             Shot { name: "radial_boom_6", engine: 9, pose: Pose { blown: Some(6.0), heat: 0.3, firing: false, turning: false, ..idle }, motion: still(60.0), yaw: YAW, pitch: PITCH, zoom: 1.2 },
+            Shot { name: "pops_v8", engine: 5, pose: Pose { firing: false, load: 0.0, heat: 0.6, flames: [1.0, 0.6], ..idle }, motion: still(10.0), yaw: 2.6, pitch: 0.3, zoom: 1.0 },
+            Shot { name: "pops_r4", engine: 1, pose: Pose { firing: false, load: 0.0, heat: 0.6, flames: [0.8, 0.0], ..idle }, motion: still(10.0), yaw: 2.6, pitch: 0.3, zoom: 1.0 },
+            Shot { name: "pops_radial", engine: 9, pose: Pose { firing: false, load: 0.0, heat: 0.6, flames: [1.0, 0.0], ..idle }, motion: still(10.0), yaw: 2.6, pitch: 0.3, zoom: 1.0 },
             Shot { name: "boom_0.15", engine: 5, pose: Pose { blown: Some(0.15), heat: 0.8, ..idle }, motion: still(10.0), yaw: YAW, pitch: PITCH, zoom: 1.3 },
             Shot { name: "boom_0.6", engine: 5, pose: Pose { blown: Some(0.6), heat: 0.8, ..idle }, motion: still(10.0), yaw: YAW, pitch: PITCH, zoom: 1.6 },
             Shot { name: "boom_1.5", engine: 5, pose: Pose { blown: Some(1.5), heat: 0.6, firing: false, turning: false, ..idle }, motion: still(10.0), yaw: YAW, pitch: PITCH, zoom: 1.6 },

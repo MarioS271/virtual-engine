@@ -34,6 +34,8 @@ Two threads share state only through atomics in `src/shared.rs` (`Shared`, with 
 
 Each cylinder emits an exhaust pulse when the synth's crank angle passes its firing angle; pulses go through per-cylinder header delays into waveguide pipes, a muffler and body resonance, with banks panned left/right. Loudness is calibrated per engine in `Synth::new`.
 
+Overrun pops are decided in the synth even when their sound is off (`SynthInput::pops_audible`): each pop also lights a decaying flame per pipe (`Synth::flame`), which goes through `Shared::flames` and `Pose::flames` to the 3D view, where it shoots out of that pipe's tailpipe.
+
 ### Slow motion
 
 `time_scale` scales the physics `dt`, but the design keeps the real world audible:

@@ -109,6 +109,8 @@ pub struct Pose {
     pub load: f32,
     /// Exhaust temperature, 0 (cold) .. 1 (glowing).
     pub heat: f32,
+    /// Flame at the end of each exhaust pipe from overrun pops, 0..1.
+    pub flames: [f32; 2],
     /// Simulation seconds since the engine blew up.
     pub blown: Option<f32>,
 }
@@ -804,14 +806,14 @@ impl EngineModel {
             o.loose(1.0, Id::new("turbo and tailpipe").at(k), |o| {
                 if let Some(tb) = col.turbo {
                     // Turbine (hot side) and compressor housing next to it.
-                    let turbine = tb.centre + Vec3::new(0.0, 0.0, 0.25 * b);
+                    let turbine = self.tailpipe_start(col);
                     o.hot(Mesh::Cylinder, cyl_z(turbine, 0.5 * b, 0.42 * b), iron, glow);
                     o.hot(Mesh::Cylinder, cyl_between(Vec3::new(col.a.x, col.a.y, turbine.z), turbine, 0.2 * b), iron, glow);
                     o.ghost(Mesh::Cylinder, cyl_z(tb.centre - Vec3::new(0.0, 0.0, 0.25 * b), 0.48 * b, 0.4 * b), Vec3::new(0.7, 0.75, 0.8) * charred, 0.18);
                     o.solid(Mesh::Cylinder, cyl_z(tb.centre - Vec3::new(0.0, 0.0, 0.25 * b), 0.12 * b, 0.42 * b), ALUMINIUM);
                     self.tailpipe(o, turbine, iron, glow * 0.6);
                 } else {
-                    self.tailpipe(o, col.b, iron, glow * 0.7);
+                    self.tailpipe(o, self.tailpipe_start(col), iron, glow * 0.7);
                 }
             });
         }
@@ -840,11 +842,53 @@ impl EngineModel {
     /// Pipe from `from` down below the engine and back past the flywheel.
     fn tailpipe(&self, o: &mut Out, from: Vec3, m: Material, glow: Vec3) {
         let b = self.bore;
-        let bend = Vec3::new(from.x, self.pipe_low().min(from.y), from.z);
-        let end = Vec3::new(from.x, bend.y, self.z_rear - 1.2 * b);
+        let end = self.tailpipe_end(from);
+        let bend = Vec3::new(from.x, end.y, from.z);
         o.hot(Mesh::Cylinder, cyl_between(from, bend, 0.22 * b), m, glow);
         o.hot(Mesh::Sphere, Mat4::from_scale_rotation_translation(Vec3::splat(0.44 * b), Quat::IDENTITY, bend), m, glow);
         o.hot(Mesh::Cylinder, cyl_between(bend, end, 0.22 * b), m, glow * 0.5);
+    }
+
+    /// Open end of the tailpipe that starts at `from`.
+    fn tailpipe_end(&self, from: Vec3) -> Vec3 {
+        Vec3::new(from.x, self.pipe_low().min(from.y), self.z_rear - 1.2 * self.bore)
+    }
+
+    /// Where each exhaust pipe's tailpipe starts: after the turbine, at the end of the
+    /// collector, or at the outlet of a radial's collector ring.
+    fn tailpipe_start(&self, col: &Collector) -> Vec3 {
+        match col.turbo {
+            Some(tb) => tb.centre + Vec3::new(0.0, 0.0, 0.25 * self.bore),
+            None => col.b,
+        }
+    }
+
+    /// Outlet at the bottom of a radial's collector ring, and the ring's radius and Z.
+    fn radial_ring(&self) -> (Vec3, f32, f32) {
+        let ring_r = self.deck + 0.35 * self.bore;
+        let ring_z = 1.05 * self.bore;
+        (Vec3::new(0.0, -ring_r, ring_z), ring_r, ring_z)
+    }
+
+    /// Flame from a tailpipe ending at `end`: unburnt fuel igniting in the hot exhaust. It
+    /// shoots out to the rear, flickering with `phase` (degrees).
+    fn flame(&self, o: &mut Out, end: Vec3, strength: f32, phase: f32) {
+        let b = self.bore;
+        let flicker = 0.8 + 0.2 * (phase * 3.7).to_radians().sin();
+        let len = (0.8 + 2.4 * strength) * b * flicker;
+        let along = |f: f32| end - Vec3::Z * (f * len);
+        let blob = |w: f32, l: f32, f: f32| Mat4::from_scale_rotation_translation(Vec3::new(w, w, l), Quat::IDENTITY, along(f));
+        // A tapering tongue: white-yellow at the mouth, orange and then red towards the tip,
+        // with a faint glow lighting the air around it.
+        for (f, w, color, s) in [
+            (0.12, 0.42, Vec3::new(1.0, 0.85, 0.55), 6.0),
+            (0.35, 0.36, Vec3::new(1.0, 0.6, 0.2), 3.5),
+            (0.6, 0.26, Vec3::new(1.0, 0.4, 0.08), 2.2),
+            (0.85, 0.15, Vec3::new(0.9, 0.22, 0.04), 1.4),
+        ] {
+            o.glow(Mesh::Sphere, blob(w * b, 0.42 * len, f), color, s * strength);
+        }
+        o.glow(Mesh::Sphere, blob(1.2 * b, 1.3 * len, 0.4), Vec3::new(1.0, 0.35, 0.05), 0.25 * strength);
     }
 
     fn cam_height(&self) -> f32 {
@@ -948,6 +992,21 @@ impl EngineModel {
                         o.solid(Mesh::Cube, base * Mat4::from_quat(twist) * Mat4::from_scale(Vec3::new(0.3 * b, 0.025 * b, 0.22 * b)), ALUMINIUM);
                     }
                 });
+            }
+        }
+
+        // Flames from the tailpipes on overrun pops.
+        if blown.is_none() {
+            let ends: Vec<Vec3> = if self.radial() {
+                vec![self.tailpipe_end(self.radial_ring().0)]
+            } else {
+                self.collectors.iter().map(|col| self.tailpipe_end(self.tailpipe_start(col))).collect()
+            };
+            for (k, end) in ends.into_iter().enumerate() {
+                let strength = pose.flames.get(k).copied().unwrap_or(0.0);
+                if strength > 0.02 {
+                    self.flame(&mut o, end, strength.min(1.0), theta + 131.0 * k as f32);
+                }
             }
         }
 
@@ -1126,8 +1185,7 @@ impl EngineModel {
         let t = ((pose.heat - 0.35) / 0.65).clamp(0.0, 1.0);
         let glow = Vec3::new(1.0, 0.12 + 0.15 * t, 0.02 + 0.02 * t) * (t * t * 0.9);
         let iron = Material { color: IRON.color * charred, ..IRON };
-        let ring_r = deck + 0.35 * b;
-        let ring_z = 1.05 * b;
+        let (outlet, ring_r, ring_z) = self.radial_ring();
         for (i, c) in self.cyls.iter().enumerate() {
             let at = |d: f32, dz: f32| v3(c.axis * d, c.z + dz);
             let out = |d: f32, s: f32| v3(c.axis * d + c.side * s, c.z);
@@ -1180,7 +1238,7 @@ impl EngineModel {
                 o.hot(Mesh::Sphere, Mat4::from_scale_rotation_translation(Vec3::splat(0.34 * b), Quat::IDENTITY, ring(k)), iron, glow);
             }
         });
-        o.loose(0.4, Id::new("tailpipe"), |o| self.tailpipe(o, Vec3::new(0.0, -ring_r, ring_z), iron, glow * 0.7));
+        o.loose(0.4, Id::new("tailpipe"), |o| self.tailpipe(o, outlet, iron, glow * 0.7));
     }
 
     /// Radius of the mounting plate behind the engine, and where it sits.

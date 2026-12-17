@@ -11,6 +11,7 @@ Physics and sound run in the audio callback at 48 kHz on the same clock: each cy
   - crankshaft, rods, pistons, valves, camshafts, headers and turbochargers, in sync with the sound
   - combustion chamber with intake charge, spark and flame
   - headers that glow under load
+  - flames from the tailpipes on overrun pops, also with the pop sound switched off
   - motion blur at high engine speed
 - **Ten engines**, each with its own gearbox, sound and load: a vehicle, or a propeller on a test stand
 - **Slow motion** down to 1/100: the simulation runs slower while every single firing pulse still sounds real. The pedals respond in real time.
