@@ -50,6 +50,14 @@ Die Belegung ist für zwei Hände auf einer 60%-Tastatur ausgelegt.
 
 In der Motor-Ansicht dreht Ziehen mit der Maus die Kamera, das Mausrad zoomt, ein Doppelklick setzt die Ansicht zurück.
 
+## Herunterladen
+
+Fertige Programme für Linux (x86_64), Windows (x86_64) und macOS (Apple Silicon) gibt es unter [Releases](https://github.com/MarioS271/virtual-engine/releases). Jeder Stand von `main` wird dort automatisch veröffentlicht; das oberste Release ist das neueste.
+
+- **Windows:** Zip entpacken, `virtual-engine.exe` starten.
+- **Linux:** Archiv entpacken, `./virtual-engine` starten. Gebraucht wird die ALSA-Bibliothek (`libasound2`), die auf den meisten Systemen schon installiert ist.
+- **macOS:** Archiv entpacken. Das Programm ist nicht signiert; vor dem ersten Start einmal `xattr -d com.apple.quarantine virtual-engine` im entpackten Ordner ausführen, dann `./virtual-engine` starten.
+
 ## Bauen und starten
 
 Voraussetzungen:
