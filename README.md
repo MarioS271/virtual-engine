@@ -60,7 +60,7 @@ In the engine view, dragging with the mouse rotates the camera, the scroll wheel
 
 ### Game controller
 
-Any common game controller works (Xbox, PlayStation, Switch Pro, 8BitDo and others), on Linux, Windows and macOS. Triggers and sticks are analog: the pedals go exactly as far as you press them, so you can hold the throttle at half or slip the clutch by hand. To pull away without gas, let the left stick come back up evenly over a second or two. Keyboard and controller work at the same time.
+Any common game controller works (Xbox, PlayStation, Switch Pro, 8BitDo and others), on Linux and Windows. Triggers and sticks are analog: the pedals go exactly as far as you press them, so you can hold the throttle at half or slip the clutch by hand. To pull away without gas, let the left stick come back up evenly over a second or two. Keyboard and controller work at the same time.
 
 ![Controller layout: right trigger throttle, left trigger brake, left stick down clutch, bumpers and D-pad up and down shift, D-pad left and right slow motion, Start ignition, Select new engine, Y view](docs/controls-controller.svg)
 
@@ -79,13 +79,12 @@ Any common game controller works (Xbox, PlayStation, Switch Pro, 8BitDo and othe
 
 ## Download
 
-Ready-to-run builds for Linux (x86_64), Windows (x86_64) and macOS (Apple Silicon) are on the [Releases](https://github.com/MarioS271/virtual-engine/releases) page. Every change to `main` that touches the app is published there automatically; the top release is the newest.
+Ready-to-run builds for Linux (x86_64) and Windows (x86_64) are on the [Releases](https://github.com/MarioS271/virtual-engine/releases) page. Every change to `main` that touches the app is published there automatically; the top release is the newest.
 
 Version numbers follow [Semantic Versioning](https://semver.org) and come from the commit messages, written as [Conventional Commits](https://www.conventionalcommits.org): a `feat:` commit raises the minor version (1.2.0 → 1.3.0), a `fix:`, `perf:` or `refactor:` commit the patch version (1.2.0 → 1.2.1), and a breaking change (`feat!:` or `BREAKING CHANGE:` in the message body) the major version. Commits of type `docs:`, `ci:`, `chore:`, `test:`, `style:` or `build:` publish nothing. The release notes list the changes grouped by kind.
 
 - **Windows:** unpack the zip and run `virtual-engine.exe`.
 - **Linux:** unpack the archive and run `./virtual-engine`. It needs the ALSA and udev libraries (`libasound2`, `libudev1`), which most systems already have.
-- **macOS:** unpack the archive. The program is not signed; before the first start, run `xattr -d com.apple.quarantine virtual-engine` once in the unpacked folder, then run `./virtual-engine`.
 
 ## Building and running
 

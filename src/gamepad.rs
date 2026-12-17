@@ -1,4 +1,4 @@
-//! Game controller input through gilrs (Linux, Windows, macOS). The analog triggers and sticks
+//! Game controller input through gilrs (Linux, Windows). The analog triggers and sticks
 //! work the pedals in steps as fine as the controller reports; buttons shift, start the engine,
 //! fit a new engine, switch the view and change the slow motion.
 //!
