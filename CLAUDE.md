@@ -72,5 +72,36 @@ glam 0.34 has no `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::view:
 
 - The UI speaks German and English (`src/i18n.rs`). Every user-facing text is written in both, side by side: inline with `lang.pick("…", "…")`, or as `Tr::new("…", "…")` where it is stored as data (preset names and layouts, loads, gauges). The Slint UI holds no fixed text: it reads `I18n.t` (struct `UiText`), which `main.rs` fills in `ui_text`; numbers go through `Lang::number`. A new text in `app.slint` is a new `UiText` field.
 - The README, code, comments and identifiers are English; terminal messages are German.
-- Commit messages follow Conventional Commits (`feat: …`, `fix: …`, `refactor: …`, `docs: …`, `ci: …`): on every push to `main`, CI derives the next release version from them (`.github/scripts/next-version.sh`, tags `vX.Y.Z`) and writes the release notes from their subjects, so the subject should read well in a changelog.
+- Commit messages follow Conventional Commits; see [Commits and releases](#commits-and-releases).
 - `Cargo.lock` is committed; Slint's wgpu integration is an unstable feature tied to the Slint minor version, so update Slint deliberately.
+
+## Commits and releases
+
+Every push to `main` runs CI (`.github/workflows/ci.yml`): tests and builds for Linux and Windows, then a release if one is due. `.github/scripts/next-version.sh` works out the version from the commit messages since the last `vX.Y.Z` tag and writes the release notes from their subjects. Commit messages therefore follow [Conventional Commits](https://www.conventionalcommits.org):
+
+```
+<type>: <subject>
+
+<body: why the change is made, wrapped at about 72 characters>
+```
+
+| Type | Use for | Release |
+|---|---|---|
+| `feat` | something the user can do, hear or see that the app could not before | minor (1.2.0 → 1.3.0) |
+| `fix` | wrong or unpleasant behaviour, sound or look | patch (1.2.0 → 1.2.1) |
+| `perf` | faster, same behaviour | patch |
+| `refactor` | restructured code, same behaviour | patch |
+| `revert` | undoing an earlier commit | patch |
+| `docs` | README, CLAUDE.md, comments only | none |
+| `ci` | workflow and release scripts | none |
+| `build` | Cargo.toml profiles, build.rs, dependencies | none |
+| `test` | tests only | none |
+| `style` | formatting only | none |
+| `chore` | anything else that does not touch the app | none |
+
+- A breaking change, such as a dropped preset or option, is marked with `!` after the type (`feat!: …`) or a `BREAKING CHANGE: …` paragraph in the body, and raises the major version (1.2.0 → 2.0.0).
+- The subject goes into the release notes as it is, with its first letter capitalized, under Features, Fixes or Other changes. So write it for someone who uses the app: imperative, lowercase after the colon, no full stop, at most about 72 characters, and about the effect rather than the code (`fix: keep overrun pops apart on engines with many cylinders`, not `fix: change pop_chance in synth.rs`).
+- No scopes (`feat(synth): …`): the script accepts them but drops them from the notes.
+- One logical change per commit. When a change both adds something and fixes something, split it, so each lands under the right heading and bumps the version correctly.
+- The type decides whether a release happens: a commit that changes the app needs a type with a release, even if it also edits docs.
+- Merge commits are skipped; only the commits they bring in count.
