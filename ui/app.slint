@@ -19,6 +19,8 @@ export struct UiText {
     pops-desc: string,
     limiter: string,
     limiter-desc: string,
+    quickshift: string,
+    quickshift-desc: string,
     turbo-sound: string,
     turbo-sound-desc: string,
     turbo-sound-none: string,
@@ -784,6 +786,7 @@ component TimeControl inherits Rectangle {
 component OptionsButton inherits Rectangle {
     in-out property <bool> pops;
     in-out property <bool> limiter;
+    in-out property <bool> quickshift;
     in-out property <int> turbo-sound;
     in property <bool> has-turbo;
     in-out property <float> volume;
@@ -837,7 +840,7 @@ component OptionsButton inherits Rectangle {
         x: root.width - self.width;
         y: root.height + 8px;
         width: 340px;
-        height: 384px;
+        height: 448px;
         Rectangle {
             background: Theme.card-hi;
             border-radius: 14px;
@@ -884,6 +887,17 @@ component OptionsButton inherits Rectangle {
                     desc: I18n.t.limiter-desc;
                     Switch {
                         on <=> root.limiter;
+                        toggled => {
+                            root.edited();
+                        }
+                    }
+                }
+
+                OptionRow {
+                    title: I18n.t.quickshift;
+                    desc: I18n.t.quickshift-desc;
+                    Switch {
+                        on <=> root.quickshift;
                         toggled => {
                             root.edited();
                         }
@@ -1531,6 +1545,7 @@ export component AppWindow inherits Window {
     in property <float> boom-t: -1;
     in-out property <bool> pops-enabled: true;
     in-out property <bool> limiter-enabled: true;
+    in-out property <bool> quickshift-enabled: false;
     in-out property <int> turbo-sound: 1;
     in property <bool> has-turbo;
 
@@ -1722,6 +1737,7 @@ export component AppWindow inherits Window {
                     OptionsButton {
                         pops <=> root.pops-enabled;
                         limiter <=> root.limiter-enabled;
+                        quickshift <=> root.quickshift-enabled;
                         turbo-sound <=> root.turbo-sound;
                         has-turbo: root.has-turbo;
                         volume <=> root.volume;

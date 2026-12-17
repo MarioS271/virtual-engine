@@ -14,7 +14,8 @@ Physics and sound run in the audio callback at 48 kHz on the same clock: each cy
   - motion blur at high engine speed
 - **Ten engines**, each with its own gearbox, sound and load: a vehicle, or a propeller on a test stand
 - **Slow motion** down to 1/100: the simulation runs slower while every single firing pulse still sounds real. The pedals respond in real time.
-- **Options:** overrun pops, rev limiter, turbo sound (off, blow-off valve "Pssh", compressor surge "Stututu")
+- **Options:** overrun pops, rev limiter, quickshifter, turbo sound (off, blow-off valve "Pssh", compressor surge "Stututu")
+- **Quickshifter** (off by default): changes from one gear to another without the clutch. It opens and closes the clutch itself, cuts the ignition on upshifts and blips the throttle on downshifts. A gear change takes as long as the vehicle's gearbox: over half a second in the estate, 0.15 s in the hypercar, followed by a short rest before the next one. Every gear audibly clunks into place. It refuses a downshift that would push the engine past its limiter. Pulling away from neutral needs the clutch.
 - **Language:** English or German, switchable under Options. The app starts in English unless the system language is German (`LC_ALL`, `LC_MESSAGES` or `LANG`).
 - **Engine failure:** above the critical engine speed the engine holds out for a moment (a little over half a second, shorter the further over) and trembles more and more in the 3D view. If the speed drops back below in time, it recovers; otherwise it explodes. Valvetrain, headers, spark plugs, intake and shrapnel fly off in all directions and are missing from the engine afterwards, and the surface is charred. `R` fits a new engine.
 
@@ -42,8 +43,8 @@ The layout is made for two hands on a 60% keyboard.
 | `Space` | Throttle |
 | `Shift` | Clutch |
 | `D` | Brake |
-| `↑` / `I` | Shift up (clutch pressed) |
-| `↓` / `K` | Shift down (clutch pressed) |
+| `↑` / `I` | Shift up (clutch pressed, or with the quickshifter) |
+| `↓` / `K` | Shift down (clutch pressed, or with the quickshifter) |
 | `E` | Ignition on / off |
 | `R` | Fit a new engine |
 | `,` / `.` | Slow motion slower / faster |

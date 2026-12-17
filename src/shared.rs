@@ -32,6 +32,8 @@ pub enum Hint {
     Stalled = 2,
     ClutchToStart = 3,
     Blown = 4,
+    /// The quickshifter refused a downshift that would overrev the engine.
+    TooFastToDownshift = 5,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -70,6 +72,8 @@ pub struct Shared {
     pub repair: AtomicBool,
     pub pops_on: AtomicBool,
     pub limiter_on: AtomicBool,
+    /// Gear changes without the clutch: the simulation works the clutch itself.
+    pub quickshift_on: AtomicBool,
     pub turbo_sound: AtomicI32,
     /// Simulation seconds per real second (1 = real time, 0.05 = 1/20 slow motion).
     pub time_scale: AtomicF32,

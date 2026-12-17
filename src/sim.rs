@@ -30,7 +30,10 @@ struct State {
     /// 0 = neutral.
     gear: usize,
     throttle: f32,
+    /// Clutch pedal as the driver works it.
     clutch: f32,
+    /// Clutch position the quickshifter holds on top of the pedal.
+    clutch_auto: f32,
     brake: f32,
     /// Manifold filling, follows the throttle plate with a short lag.
     map: f32,
@@ -44,6 +47,8 @@ struct State {
     limiter_cut: bool,
     fuel_cut: bool,
     lift_time: f32,
+    /// The quickshifter cuts the ignition during an upshift.
+    shift_cut: bool,
     throttle_was_open: bool,
     /// The engine overrevved and destroyed itself.
     blown: bool,
@@ -51,6 +56,51 @@ struct State {
     blown_t: f32,
     /// Damage from overrevving, 0..1; the engine lets go at 1.
     strain: f32,
+    /// Gear change run by the quickshifter, if one is under way.
+    quickshift: Option<Quickshift>,
+    /// Shift requests that arrived during a quickshift or the rest after it, run afterwards.
+    queued_shifts: i32,
+    /// Simulation seconds before the quickshifter takes the next gear change.
+    shift_rest: f32,
+}
+
+/// Pause after a quickshift before the next one starts, in simulation seconds. Without it a
+/// burst of shift requests would run through the gears faster than any real gearbox.
+const SHIFT_REST: f32 = 0.2;
+
+/// Loudness of the clunk when a gear engages, relative to the engine: the quickshifter slams
+/// it in, the driver's hand on the lever is gentler.
+const CLUNK_QUICKSHIFT: f32 = 1.2;
+const CLUNK_MANUAL: f32 = 0.8;
+const CLUNK_NEUTRAL: f32 = 0.4;
+
+/// A gear change run by the quickshifter. It opens the clutch, brings the engine towards the
+/// speed of the new gear (ignition cut going up, throttle blip going down), changes gear and
+/// closes the clutch again. It runs in simulation time, so it slows down in slow motion.
+#[derive(Clone, Copy)]
+struct Quickshift {
+    target: usize,
+    /// Simulation seconds since it started.
+    t: f32,
+    /// Total duration in simulation seconds.
+    dur: f32,
+}
+
+impl Quickshift {
+    /// Share of the duration at which the gear changes: the clutch is fully open by then.
+    const SWAP: f32 = 0.4;
+
+    /// Clutch position at this moment (1 = open): opening, held open, closing.
+    fn clutch(&self) -> f32 {
+        let x = self.t / self.dur;
+        if x < 0.25 {
+            x / 0.25
+        } else if x < 0.55 {
+            1.0
+        } else {
+            ((1.0 - x) / 0.45).max(0.0)
+        }
+    }
 }
 
 /// Simulation seconds an engine survives just past its critical speed.
@@ -60,6 +110,7 @@ const FAILURE_DELAY: f32 = 0.6;
 struct Options {
     pops: bool,
     limiter: bool,
+    quickshift: bool,
 }
 
 pub struct Sim {
@@ -82,7 +133,7 @@ impl Sim {
         let specs = engines::all();
         let idx = shared.engine.load(Relaxed).min(specs.len() - 1);
         let synth = Synth::new(&specs[idx], fs);
-        let opts = Options { pops: true, limiter: true };
+        let opts = Options { pops: true, limiter: true, quickshift: false };
         let mut sim = Self { shared, specs, idx, fs, dt: 1.0 / fs, st: State::default(), synth, opts, scale: 1.0, time: 0.0 };
         sim.reset();
         sim
@@ -108,14 +159,17 @@ impl Sim {
         if sh.repair.swap(false, Relaxed) {
             self.reset();
         }
-        self.opts = Options { pops: sh.pops_on.load(Relaxed), limiter: sh.limiter_on.load(Relaxed) };
+        self.opts = Options { pops: sh.pops_on.load(Relaxed), limiter: sh.limiter_on.load(Relaxed), quickshift: sh.quickshift_on.load(Relaxed) };
         self.synth.turbo_sound = TurboSound::from_i32(sh.turbo_sound.load(Relaxed));
         self.scale = sh.time_scale.load().clamp(0.001, 1.0);
         self.synth.set_time_scale(self.scale);
         if sh.ignition.swap(false, Relaxed) {
             self.toggle_ignition();
         }
-        let shifts = sh.shift.swap(0, Relaxed);
+        let mut shifts = sh.shift.swap(0, Relaxed);
+        if self.st.quickshift.is_none() && self.st.shift_rest <= 0.0 {
+            shifts += std::mem::take(&mut self.st.queued_shifts);
+        }
         for _ in 0..shifts.unsigned_abs() {
             self.shift(shifts.signum());
         }
@@ -144,11 +198,11 @@ impl Sim {
         sh.rpm.store(s.omega * RAD_TO_RPM);
         sh.out_speed.store(s.w_out);
         sh.throttle_pos.store(s.throttle);
-        sh.clutch_pos.store(s.clutch);
+        sh.clutch_pos.store(s.clutch.max(s.clutch_auto));
         sh.brake_pos.store(s.brake);
         sh.boost.store(s.boost);
         sh.crank.store(self.synth.crank());
-        sh.firing.store(s.running && !s.limiter_cut && !s.fuel_cut && !s.blown, Relaxed);
+        sh.firing.store(s.running && !s.limiter_cut && !s.fuel_cut && !s.shift_cut && !s.blown, Relaxed);
         sh.load.store(s.map);
         sh.gear.store(s.gear as i32, Relaxed);
         let overrev = s.omega * RAD_TO_RPM > self.spec().limiter_rpm;
@@ -189,14 +243,29 @@ impl Sim {
     }
 
     fn shift(&mut self, dir: i32) {
+        if self.st.quickshift.is_some() || self.st.shift_rest > 0.0 {
+            self.st.queued_shifts += dir;
+            return;
+        }
         let n = self.spec().gearbox.gears.len() as i32;
         let target = (self.st.gear as i32 + dir).clamp(0, n) as usize;
         if target == self.st.gear {
             return;
         }
-        // Pulling a gear out into neutral works without the clutch; engaging one does not.
+        // Pulling a gear out into neutral works without the clutch; engaging one does not,
+        // unless the quickshifter changes from one gear to another.
         if target == 0 || self.st.clutch > 0.65 {
             self.st.gear = target;
+            self.synth.trigger_clunk(if target == 0 { CLUNK_NEUTRAL } else { CLUNK_MANUAL });
+        } else if self.opts.quickshift && self.st.gear > 0 {
+            let spec = self.spec();
+            let rpm_after = self.st.w_out * spec.gearbox.ratio(target) * RAD_TO_RPM;
+            if rpm_after > spec.limiter_rpm {
+                self.shared.hint(Hint::TooFastToDownshift);
+            } else {
+                let dur = spec.gearbox.shift_s;
+                self.st.quickshift = Some(Quickshift { target, t: 0.0, dur });
+            }
         } else {
             self.synth.trigger_grind();
             self.shared.hint(Hint::ClutchToShift);
@@ -228,6 +297,32 @@ impl Sim {
         s.brake = approach(s.brake, brake, 4.0, 7.0, self.dt);
 
         let rpm = s.omega * RAD_TO_RPM;
+
+        // Quickshifter: works the clutch on top of the pedal and changes gear once it is open.
+        let mut shift_rpm = None;
+        let mut clunk = false;
+        s.shift_rest = (s.shift_rest - dt).max(0.0);
+        if let Some(q) = &mut s.quickshift {
+            q.t += dt;
+            if q.t >= Quickshift::SWAP * q.dur && s.gear != q.target {
+                s.gear = q.target;
+                clunk = true;
+            }
+            s.clutch_auto = q.clutch();
+            shift_rpm = Some(s.w_out * e.gearbox.ratio(q.target) * RAD_TO_RPM);
+            if q.t >= q.dur {
+                s.quickshift = None;
+                s.clutch_auto = 0.0;
+                s.shift_rest = SHIFT_REST;
+            }
+        }
+        // Meanwhile it brings the engine towards the speed of the new gear: it cuts the ignition
+        // above it (upshift) and blips the throttle below it (downshift).
+        let (shift_cut, blip) = match shift_rpm {
+            Some(want) => (rpm > 1.02 * want, ((0.98 * want - rpm) / (0.08 * want.max(100.0))).clamp(0.0, 1.0)),
+            None => (false, 0.0),
+        };
+        s.shift_cut = shift_cut;
 
         // Overrevving destroys the engine, however it got there (limiter off, or a downshift
         // that lets the wheels drive the crank past its limit). It holds out for a moment,
@@ -274,7 +369,7 @@ impl Sim {
             s.idle_i = (s.idle_i + err * 0.6 * dt).clamp(0.0, 0.35);
         }
         let idle_thr = if s.running { (s.idle_i + err * 1.5).clamp(0.0, 0.6) } else { 0.0 };
-        let plate = s.throttle.max(idle_thr);
+        let plate = s.throttle.max(idle_thr).max(blip);
 
         // Rev limiter with hysteresis, and fuel cut on overrun.
         if !self.opts.limiter {
@@ -284,7 +379,7 @@ impl Sim {
         } else if rpm < e.limiter_rpm - 150.0 {
             s.limiter_cut = false;
         }
-        if s.throttle >= 0.02 || rpm < e.idle_rpm + 350.0 {
+        if s.throttle.max(blip) >= 0.02 || rpm < e.idle_rpm + 350.0 {
             s.fuel_cut = false;
         } else if rpm > e.idle_rpm + 700.0 {
             s.fuel_cut = true;
@@ -293,7 +388,7 @@ impl Sim {
 
         s.map += (plate - s.map) * (dt / 0.045).min(1.0);
 
-        let combust = s.running && !s.limiter_cut && !s.fuel_cut;
+        let combust = s.running && !s.limiter_cut && !s.fuel_cut && !shift_cut;
         let mut lift = None;
         let turbo_factor = if let Some(t) = &e.turbo {
             let spool = ((rpm - t.spool_start) / (t.spool_full - t.spool_start)).clamp(0.0, 1.0);
@@ -327,7 +422,7 @@ impl Sim {
         // up to its capacity; beyond that it slips. The load is seen through the gear ratio.
         let load = &e.load;
         let t_load = load.drag(s.w_out, s.brake);
-        let eng = engagement(s.clutch);
+        let eng = engagement(s.clutch.max(s.clutch_auto));
         let (t_clutch, ratio) = if s.gear > 0 {
             let ratio = e.gearbox.ratio(s.gear);
             let i_d = load.inertia() / (ratio * ratio);
@@ -343,7 +438,7 @@ impl Sim {
         s.omega = (s.omega + dt * (t_e - t_clutch) / e.inertia).max(0.0);
         s.w_out = (s.w_out + dt * (t_clutch * ratio - t_load) / load.inertia()).max(0.0);
 
-        let pops = if self.opts.pops && s.running && (s.fuel_cut || s.limiter_cut) && rpm > 0.45 * e.redline_rpm {
+        let pops = if self.opts.pops && s.running && (s.fuel_cut || s.limiter_cut || shift_cut) && rpm > 0.45 * e.redline_rpm {
             let fade = if s.limiter_cut { 0.5 } else { (1.0 - s.lift_time / 2.5).max(0.0) };
             e.sound.pops * fade
         } else {
@@ -365,6 +460,9 @@ impl Sim {
         };
         if let Some(b) = lift {
             self.synth.trigger_lift(b);
+        }
+        if clunk {
+            self.synth.trigger_clunk(CLUNK_QUICKSHIFT);
         }
         if explode {
             self.synth.trigger_explosion();
@@ -611,6 +709,92 @@ mod tests {
         r.run(0.1);
         assert_eq!(r.sh.gear.load(Relaxed), 0);
         assert_eq!(r.sh.hint_code.load(Relaxed), Hint::ClutchToShift as u32);
+    }
+
+    /// With the quickshifter, gear changes work with the throttle held and no clutch, take
+    /// as long as the preset says, and bring the engine to the speed of the new gear.
+    #[test]
+    fn quickshift_up_and_down() {
+        for (idx, spec) in engines::all().iter().enumerate() {
+            let mut r = Run::new(idx);
+            r.sh.quickshift_on.store(true, Relaxed);
+            r.run(3.0);
+            // Pulling away still needs the clutch.
+            r.sh.shift.store(1, Relaxed);
+            r.run(0.1);
+            assert_eq!(r.sh.gear.load(Relaxed), 0, "{}: engaged first gear without clutch", spec.name.en);
+            r.sh.clutch.store(1.0);
+            r.run(0.3);
+            r.sh.shift.store(1, Relaxed);
+            r.sh.gas.store(1.0);
+            r.run(0.3);
+            r.sh.clutch.store(0.0);
+            // Revved up in first gear, clutch closed and the wheels gripping.
+            let in_first = |r: &Run| r.sh.out_speed.load() * spec.gearbox.ratio(1) * RAD_TO_RPM;
+            while r.rpm() < 0.85 * spec.redline_rpm || r.sh.clutch_pos.load() > 0.0 || r.rpm() > 1.02 * in_first(&r) {
+                assert!(r.t < 30.0, "{} never revved up in first gear", spec.name.en);
+                r.run(0.01);
+            }
+
+            // Upshift with the throttle held.
+            let t0 = r.t;
+            r.sh.shift.store(1, Relaxed);
+            r.run(0.01);
+            let mut opened = false;
+            while r.sh.gear.load(Relaxed) != 2 || r.sh.clutch_pos.load() > 0.0 {
+                opened |= r.sh.clutch_pos.load() > 0.99;
+                assert!(r.t - t0 < spec.gearbox.shift_s + 0.05, "{}: upshift took too long", spec.name.en);
+                r.run(0.01);
+            }
+            let took = r.t - t0;
+            assert!(opened, "{}: clutch never opened", spec.name.en);
+            assert!(took > 0.9 * spec.gearbox.shift_s - 0.01, "{}: upshift too quick ({took} s)", spec.name.en);
+            // A big drop in revs makes the closed clutch slip for a moment before it locks.
+            // Off the gas, so that wheelspin in second gear does not count as slip.
+            r.sh.gas.store(0.0);
+            r.run(0.3);
+            let ratio = spec.gearbox.ratio(2);
+            let synced = r.sh.out_speed.load() * ratio * RAD_TO_RPM;
+            assert!((r.rpm() - synced).abs() < 0.05 * synced, "{}: {} rpm, gear wants {synced}", spec.name.en, r.rpm());
+            assert_eq!(r.sh.state.load(Relaxed), EngineState::Running as i32, "{} stopped", spec.name.en);
+
+            // Brake until first gear fits again, then shift down: the blip brings the engine up
+            // to speed.
+            r.sh.brake.store(1.0);
+            while in_first(&r) > 0.7 * spec.redline_rpm {
+                assert!(r.t < 60.0, "{} does not slow down", spec.name.en);
+                r.run(0.01);
+            }
+            r.sh.brake.store(0.0);
+            let before = r.rpm();
+            r.sh.shift.store(-1, Relaxed);
+            r.run(spec.gearbox.shift_s + 0.05);
+            assert_eq!(r.sh.gear.load(Relaxed), 1, "{}: downshift refused", spec.name.en);
+            let synced = r.sh.out_speed.load() * spec.gearbox.ratio(1) * RAD_TO_RPM;
+            assert!(r.rpm() > before && (r.rpm() - synced).abs() < 0.05 * synced, "{}: {} rpm after downshift, gear wants {synced}", spec.name.en, r.rpm());
+            println!("{:<21} upshift {:.3} s, downshift {:.0} -> {:.0} rpm", spec.name.en, took, before, r.rpm());
+        }
+    }
+
+    /// The quickshifter refuses a downshift that would overrev the engine.
+    #[test]
+    fn quickshift_refuses_overrev() {
+        let mut r = Run::new(5);
+        r.sh.quickshift_on.store(true, Relaxed);
+        r.run(3.0);
+        r.sh.clutch.store(1.0);
+        r.run(0.3);
+        r.sh.shift.store(4, Relaxed);
+        r.run(0.1);
+        r.sh.clutch.store(0.0);
+        r.run(1.5);
+        // At 200 km/h third gear would put the engine far past its limiter.
+        r.sim.st.w_out = 200.0 / r.sim.spec().load.reading(1.0);
+        r.sh.shift.store(-1, Relaxed);
+        r.run(0.5);
+        assert_eq!(r.sh.gear.load(Relaxed), 4);
+        assert_eq!(r.sh.hint_code.load(Relaxed), Hint::TooFastToDownshift as u32);
+        assert_ne!(r.sh.state.load(Relaxed), EngineState::Blown as i32);
     }
 }
 

@@ -26,7 +26,7 @@ Two threads share state only through atomics in `src/shared.rs` (`Shared`, with 
 
 ### Engines
 
-`src/engines.rs` holds the ten presets as data: torque curve, firing order, `pipe_of` (which exhaust pipe each cylinder feeds), sound parameters, `Gearbox`, `load` and `Geometry` (arrangement, banks, bore/stroke, valvetrain). `pipe_of` drives both the stereo exhaust in the synth and the exhaust collectors/turbos in the 3D model, so a new preset needs all of these fields to be consistent.
+`src/engines.rs` holds the ten presets as data: torque curve, firing order, `pipe_of` (which exhaust pipe each cylinder feeds), sound parameters, `Gearbox` (ratios and `shift_s`, the quickshifter's gear change time), `load` and `Geometry` (arrangement, banks, bore/stroke, valvetrain). `pipe_of` drives both the stereo exhaust in the synth and the exhaust collectors/turbos in the 3D model, so a new preset needs all of these fields to be consistent.
 
 `src/load.rs` defines what the gearbox drives as the `Load` trait: inertia, drag torque and grip at the output shaft, the speed at which the surroundings pass by (wind and road noise), and the second gauge (`GaugeSpec`, `reading`). `Car` and `Propeller` implement it. The sim only integrates the output shaft speed (`State::w_out`, published as `Shared::out_speed`) and asks the preset's load for everything else, so a new kind of load is one more `impl Load` and nothing else changes. `Load::propeller` tells the 3D view to draw a propeller (on the output shaft) and a test stand.
 

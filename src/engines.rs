@@ -41,6 +41,8 @@ pub struct Sound {
 pub struct Gearbox {
     pub gears: Vec<f32>,
     pub final_drive: f32,
+    /// Seconds the quickshifter takes for a gear change, from opening the clutch to closing it.
+    pub shift_s: f32,
 }
 
 impl Gearbox {
@@ -198,7 +200,7 @@ pub fn all() -> Vec<EngineSpec> {
                 pulse_deg: 26.0, roughness: 0.35, pipes: vec![1.6], reflect: -0.5, muffler_hz: 950.0,
                 body_hz: 110.0, body_gain: 0.6, clatter: 0.08, pops: 0.1, volume: 0.8, stereo: 0.0, whine: 0.4,
             },
-            gearbox: Gearbox { gears: vec![3.77, 2.12, 1.36, 1.03, 0.84], final_drive: 3.65 },
+            gearbox: Gearbox { gears: vec![3.77, 2.12, 1.36, 1.03, 0.84], final_drive: 3.65, shift_s: 0.5 },
             load: Box::new(Car { name: Tr::new("Kleinwagen", "City car"), mass: 1150.0, wheel_r: 0.30, cda: 0.62, crr: 0.012, traction: 0.6, gauge_kmh: 240.0 }),
         },
         EngineSpec {
@@ -219,7 +221,7 @@ pub fn all() -> Vec<EngineSpec> {
                 pulse_deg: 18.0, roughness: 0.3, pipes: vec![1.8], reflect: -0.55, muffler_hz: 1800.0,
                 body_hz: 140.0, body_gain: 0.5, clatter: 0.06, pops: 0.35, volume: 0.9, stereo: 0.0, whine: 0.5,
             },
-            gearbox: Gearbox { gears: vec![3.27, 2.13, 1.52, 1.15, 0.92, 0.78], final_drive: 4.53 },
+            gearbox: Gearbox { gears: vec![3.27, 2.13, 1.52, 1.15, 0.92, 0.78], final_drive: 4.53, shift_s: 0.3 },
             load: Box::new(Car { name: Tr::new("Kompaktsportler", "Hot hatch"), mass: 1280.0, wheel_r: 0.31, cda: 0.66, crr: 0.012, traction: 0.65, gauge_kmh: 280.0 }),
         },
         EngineSpec {
@@ -240,7 +242,7 @@ pub fn all() -> Vec<EngineSpec> {
                 pulse_deg: 12.0, roughness: 0.5, pipes: vec![2.0], reflect: -0.45, muffler_hz: 700.0,
                 body_hz: 90.0, body_gain: 0.8, clatter: 0.9, pops: 0.0, volume: 0.8, stereo: 0.0, whine: 0.3,
             },
-            gearbox: Gearbox { gears: vec![3.78, 2.12, 1.27, 0.87, 0.67, 0.56], final_drive: 3.65 },
+            gearbox: Gearbox { gears: vec![3.78, 2.12, 1.27, 0.87, 0.67, 0.56], final_drive: 3.65, shift_s: 0.6 },
             load: Box::new(Car { name: Tr::new("Kombi", "Estate"), mass: 1450.0, wheel_r: 0.32, cda: 0.68, crr: 0.011, traction: 0.6, gauge_kmh: 240.0 }),
         },
         EngineSpec {
@@ -261,7 +263,7 @@ pub fn all() -> Vec<EngineSpec> {
                 pulse_deg: 24.0, roughness: 0.35, pipes: vec![2.2], reflect: -0.55, muffler_hz: 1100.0,
                 body_hz: 95.0, body_gain: 0.8, clatter: 0.07, pops: 0.4, volume: 1.0, stereo: 0.0, whine: 0.6,
             },
-            gearbox: Gearbox { gears: vec![3.64, 2.24, 1.52, 1.14, 0.97, 0.76], final_drive: 3.9 },
+            gearbox: Gearbox { gears: vec![3.64, 2.24, 1.52, 1.14, 0.97, 0.76], final_drive: 3.9, shift_s: 0.25 },
             load: Box::new(Car { name: Tr::new("Rallye-Limousine", "Rally saloon"), mass: 1500.0, wheel_r: 0.33, cda: 0.70, crr: 0.012, traction: 1.0, gauge_kmh: 300.0 }),
         },
         EngineSpec {
@@ -282,7 +284,7 @@ pub fn all() -> Vec<EngineSpec> {
                 pulse_deg: 20.0, roughness: 0.25, pipes: vec![2.4, 2.5], reflect: -0.55, muffler_hz: 1300.0,
                 body_hz: 120.0, body_gain: 0.6, clatter: 0.05, pops: 0.5, volume: 1.0, stereo: 0.25, whine: 0.5,
             },
-            gearbox: Gearbox { gears: vec![4.11, 2.32, 1.54, 1.18, 1.0, 0.85], final_drive: 3.46 },
+            gearbox: Gearbox { gears: vec![4.11, 2.32, 1.54, 1.18, 1.0, 0.85], final_drive: 3.46, shift_s: 0.25 },
             load: Box::new(Car { name: Tr::new("Sportcoupé", "Sports coupé"), mass: 1600.0, wheel_r: 0.34, cda: 0.62, crr: 0.012, traction: 0.7, gauge_kmh: 320.0 }),
         },
         EngineSpec {
@@ -304,7 +306,7 @@ pub fn all() -> Vec<EngineSpec> {
                 pulse_deg: 28.0, roughness: 0.3, pipes: vec![2.6, 2.9], reflect: -0.6, muffler_hz: 900.0,
                 body_hz: 80.0, body_gain: 0.9, clatter: 0.05, pops: 0.5, volume: 1.25, stereo: 0.6, whine: 0.4,
             },
-            gearbox: Gearbox { gears: vec![2.97, 2.07, 1.43, 1.0, 0.84, 0.57], final_drive: 3.42 },
+            gearbox: Gearbox { gears: vec![2.97, 2.07, 1.43, 1.0, 0.84, 0.57], final_drive: 3.42, shift_s: 0.3 },
             load: Box::new(Car { name: Tr::new("Muscle-Car", "Muscle car"), mass: 1650.0, wheel_r: 0.34, cda: 0.70, crr: 0.012, traction: 0.6, gauge_kmh: 320.0 }),
         },
         EngineSpec {
@@ -325,7 +327,7 @@ pub fn all() -> Vec<EngineSpec> {
                 pulse_deg: 16.0, roughness: 0.22, pipes: vec![1.9, 1.9], reflect: -0.5, muffler_hz: 2600.0,
                 body_hz: 160.0, body_gain: 0.4, clatter: 0.05, pops: 0.6, volume: 1.15, stereo: 0.5, whine: 0.8,
             },
-            gearbox: Gearbox { gears: vec![3.08, 2.19, 1.63, 1.29, 1.03, 0.84, 0.69], final_drive: 4.44 },
+            gearbox: Gearbox { gears: vec![3.08, 2.19, 1.63, 1.29, 1.03, 0.84, 0.69], final_drive: 4.44, shift_s: 0.2 },
             load: Box::new(Car { name: Tr::new("Supersportwagen", "Supercar"), mass: 1480.0, wheel_r: 0.34, cda: 0.68, crr: 0.012, traction: 0.75, gauge_kmh: 360.0 }),
         },
         EngineSpec {
@@ -346,7 +348,7 @@ pub fn all() -> Vec<EngineSpec> {
                 pulse_deg: 15.0, roughness: 0.22, pipes: vec![2.0, 2.1], reflect: -0.5, muffler_hz: 2400.0,
                 body_hz: 150.0, body_gain: 0.45, clatter: 0.05, pops: 0.5, volume: 1.15, stereo: 0.45, whine: 0.7,
             },
-            gearbox: Gearbox { gears: vec![3.13, 2.59, 1.96, 1.55, 1.24, 1.0, 0.79], final_drive: 3.45 },
+            gearbox: Gearbox { gears: vec![3.13, 2.59, 1.96, 1.55, 1.24, 1.0, 0.79], final_drive: 3.45, shift_s: 0.2 },
             load: Box::new(Car { name: Tr::new("Supersportwagen", "Supercar"), mass: 1560.0, wheel_r: 0.345, cda: 0.75, crr: 0.012, traction: 1.0, gauge_kmh: 360.0 }),
         },
         EngineSpec {
@@ -367,7 +369,7 @@ pub fn all() -> Vec<EngineSpec> {
                 pulse_deg: 13.0, roughness: 0.2, pipes: vec![2.2, 2.3], reflect: -0.5, muffler_hz: 2800.0,
                 body_hz: 170.0, body_gain: 0.35, clatter: 0.04, pops: 0.45, volume: 1.2, stereo: 0.4, whine: 0.7,
             },
-            gearbox: Gearbox { gears: vec![3.09, 2.18, 1.63, 1.29, 1.03, 0.84, 0.69], final_drive: 3.73 },
+            gearbox: Gearbox { gears: vec![3.09, 2.18, 1.63, 1.29, 1.03, 0.84, 0.69], final_drive: 3.73, shift_s: 0.15 },
             load: Box::new(Car { name: Tr::new("Hypercar", "Hypercar"), mass: 1550.0, wheel_r: 0.35, cda: 0.72, crr: 0.012, traction: 0.95, gauge_kmh: 360.0 }),
         },
         EngineSpec {
@@ -390,7 +392,7 @@ pub fn all() -> Vec<EngineSpec> {
                 pulse_deg: 32.0, roughness: 0.45, pipes: vec![1.2], reflect: -0.45, muffler_hz: 1600.0,
                 body_hz: 65.0, body_gain: 0.5, clatter: 0.25, pops: 0.5, volume: 1.2, stereo: 0.0, whine: 0.2,
             },
-            gearbox: Gearbox { gears: vec![2.9, 1.8, 1.3, 1.0], final_drive: 1.0 },
+            gearbox: Gearbox { gears: vec![2.9, 1.8, 1.3, 1.0], final_drive: 1.0, shift_s: 0.5 },
             // Sized so that at full throttle in top gear it holds the engine near its redline.
             load: Box::new(Propeller {
                 name: Tr::new("Holzpropeller", "Wooden propeller"), diameter: 1.3, blades: 2, inertia: 1.2, torque_ref: 600.0, rpm_ref: 2600.0,

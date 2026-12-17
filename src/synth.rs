@@ -6,7 +6,7 @@
 //! with a reflecting open end, and then through a muffler. Dual exhausts are panned left and
 //! right, which keeps the uneven per-bank firing of a crossplane V8 audible as its rumble.
 //! On top come mechanical clatter, turbo whistle with blow-off or compressor
-//! surge ("flutter"), overrun pops, starter motor, gear grind, gearbox whine, wind and road
+//! surge ("flutter"), overrun pops, starter motor, gear clunk and grind, gearbox whine, wind and road
 //! noise, and the explosion when the engine overrevs.
 //!
 //! In slow motion the crank turns slower, so the cylinders fire less often, but each pulse
@@ -119,6 +119,10 @@ pub struct Synth {
     grind_decay: f32,
     grind_ph: f32,
     grind_bp: Biquad,
+    /// Real seconds since a gear engaged, and how loud it clunked.
+    clunk_t: f32,
+    clunk_amp: f32,
+    clunk_bp: Biquad,
     flutter_env: f32,
     flutter_decay: f32,
     flutter_ph: f32,
@@ -232,6 +236,9 @@ impl Synth {
             grind_decay: (-1.0 / (0.15 * fs)).exp(),
             grind_ph: 0.0,
             grind_bp: Biquad::bandpass(fs, 2200.0, 2.0),
+            clunk_t: 1.0,
+            clunk_amp: 0.0,
+            clunk_bp: Biquad::bandpass(fs, 1700.0, 2.5),
             flutter_env: 0.0,
             flutter_decay: (-1.0 / (0.5 * fs)).exp(),
             flutter_ph: 0.0,
@@ -320,6 +327,12 @@ impl Synth {
 
     pub fn trigger_grind(&mut self) {
         self.grind_env = 1.0;
+    }
+
+    /// A gear engaged; `strength` 1 is about as loud as the engine.
+    pub fn trigger_clunk(&mut self, strength: f32) {
+        self.clunk_t = 0.0;
+        self.clunk_amp = self.level * strength;
     }
 
     fn exhaust(&mut self, i: &SynthInput) -> (f32, f32) {
@@ -458,6 +471,17 @@ impl Synth {
             self.grind_ph = (self.grind_ph + 47.0 * self.scale / fs).fract();
             extra += grind_noise * self.grind_env * (0.6 + 0.4 * (self.grind_ph * TAU).sin()) * 0.9;
             self.grind_env *= self.grind_decay_s;
+        }
+
+        // Gear engaging: a dull knock through the shafts and a metallic click of the dog teeth.
+        // An impact, so it keeps its real duration and pitch in slow motion.
+        if self.clunk_t < 0.15 {
+            let t = self.clunk_t;
+            let knock = (TAU * 85.0 * t).sin() * (-t / 0.035).exp();
+            let click = self.clunk_bp.process(self.rng.bipolar()) * (-t / 0.008).exp() * 2.5;
+            let ring = (TAU * 1270.0 * t).sin() * (-t / 0.025).exp() * 0.25;
+            extra += (knock + click + ring) * self.clunk_amp;
+            self.clunk_t += 1.0 / fs;
         }
 
         if i.shaft_rps > 0.0 {

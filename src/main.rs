@@ -54,6 +54,11 @@ fn ui_text(lang: Lang) -> UiText {
         pops_desc: t("Knallen und Knistern im Auspuff beim Gaswegnehmen und am Begrenzer", "Pops and crackles from the exhaust when lifting off and on the limiter"),
         limiter: t("Drehzahlbegrenzer", "Rev limiter"),
         limiter_desc: t("Ohne Begrenzer kann der Motor überdrehen und platzen", "Without the limiter the engine can overrev and blow up"),
+        quickshift: t("Quickshifter", "Quickshifter"),
+        quickshift_desc: t(
+            "Gangwechsel ohne Kupplung, mit Zündunterbrechung und Zwischengas. Zum Anfahren braucht es die Kupplung",
+            "Gear changes without the clutch, with ignition cut and throttle blip. Pulling away needs the clutch",
+        ),
         turbo_sound: t("Turbo-Geräusch", "Turbo sound"),
         turbo_sound_desc: t("Pfeifen, und was beim Gaswegnehmen passiert", "Whistle, and what happens when lifting off"),
         turbo_sound_none: t("Wirkt nur bei Turbomotoren", "Only affects turbocharged engines"),
@@ -114,6 +119,7 @@ fn hint_text(code: u32, lang: Lang, pad: bool) -> &'static str {
         (3, _) => lang.pick("Zum Starten Kupplung treten oder Leerlauf einlegen", "Press the clutch or select neutral to start"),
         (4, false) => lang.pick("Motorschaden · R für einen neuen Motor", "Engine blown · R for a new engine"),
         (4, true) => lang.pick("Motorschaden · Select für einen neuen Motor", "Engine blown · Select for a new engine"),
+        (5, _) => lang.pick("Zu schnell zum Runterschalten", "Too fast to shift down"),
         _ => "",
     }
 }
@@ -280,6 +286,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let Some(ui) = ui.upgrade() else { return };
             shared.pops_on.store(ui.get_pops_enabled(), Relaxed);
             shared.limiter_on.store(ui.get_limiter_enabled(), Relaxed);
+            shared.quickshift_on.store(ui.get_quickshift_enabled(), Relaxed);
             shared.turbo_sound.store(ui.get_turbo_sound(), Relaxed);
         }
     });
