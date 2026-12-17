@@ -44,7 +44,7 @@ pub struct SynthInput {
     pub throttle: f32,
     /// Turbo boost relative to maximum, 0..1.
     pub boost: f32,
-    /// Vehicle speed in m/s.
+    /// Speed at which the surroundings pass by, m/s (wind and road noise).
     pub speed: f32,
     /// Rotation of the gearbox output in rev/s, 0 when no gear is driving.
     pub shaft_rps: f32,

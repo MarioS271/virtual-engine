@@ -6,16 +6,16 @@ Physik und Klang laufen im Audio-Callback mit 48 kHz auf demselben Takt: Jeder Z
 
 ## Funktionen
 
-- **Cockpit:** Drehzahlmesser und Tacho, Ganganzeige mit Schaltblitzen, Ladedruck, Pedalanzeige
+- **Cockpit:** Drehzahlmesser und eine zweite Anzeige für das, was das Getriebe antreibt (Tacho beim Auto, Propellerdrehzahl beim Flugmotor), Ganganzeige mit Schaltblitzen, Ladedruck, Pedalanzeige
 - **Motor-Ansicht (3D):**
   - Kurbelwelle, Pleuel, Kolben, Ventile, Nockenwellen, Krümmer und Turbolader, synchron zum Sound
   - Brennraum mit Ansaugladung, Zündfunke und Flamme
   - Krümmer, die unter Last glühen
   - Bewegungsunschärfe bei hoher Drehzahl
-- **Neun Motoren**, jeder mit eigenem Fahrzeug, Getriebe und Klang
+- **Zehn Motoren**, jeder mit eigenem Getriebe, Klang und Antrieb: ein Fahrzeug oder ein Propeller auf dem Prüfstand
 - **Zeitlupe** bis 1/100: Die Simulation läuft langsamer, jeder einzelne Zündschlag klingt dabei echt. Pedale reagieren in Echtzeit.
 - **Optionen:** Schubknallen, Drehzahlbegrenzer, Turbo-Geräusch (Aus, Abblasventil „Pssh“, Verdichterpumpen „Stututu“)
-- **Motorschaden:** Über der kritischen Drehzahl explodiert der Motor, mit verkohlter Oberfläche und herausfliegenden Teilen in der 3D-Ansicht. Ein neuer Motor ist mit `R` eingebaut.
+- **Motorschaden:** Über der kritischen Drehzahl hält der Motor einen Moment durch (gut eine halbe Sekunde, kürzer je weiter darüber) und zittert in der 3D-Ansicht immer stärker. Fällt die Drehzahl rechtzeitig wieder darunter, erholt er sich; sonst explodiert er. Ventiltrieb, Krümmer, Zündkerzen, Ansaugung und Splitter fliegen dann in alle Richtungen und fehlen danach am Motor, die Oberfläche ist verkohlt. Ein neuer Motor ist mit `R` eingebaut.
 
 ## Motoren
 
@@ -30,6 +30,7 @@ Physik und Klang laufen im Audio-Callback mit 48 kHz auf demselben Takt: Jeder Z
 | V8 3.9 Flatplane | V8 90°, Flatplane-Kurbelwelle |
 | V10 5.2 Sauger | V10 90°, Hubzapfenversatz |
 | V12 6.5 Sauger | V12 60° |
+| Stern 7 7.0 Flugmotor | Sternmotor, 7 Zylinder, luftgekühlt, Haupt- und Nebenpleuel; treibt über das Getriebe einen Holzpropeller auf einem Prüfstand an |
 
 ## Steuerung
 
@@ -48,6 +49,14 @@ Die Belegung ist für zwei Hände auf einer 60%-Tastatur ausgelegt.
 | `M` | Cockpit / Motor-Ansicht umschalten |
 
 In der Motor-Ansicht dreht Ziehen mit der Maus die Kamera, das Mausrad zoomt, ein Doppelklick setzt die Ansicht zurück.
+
+## Herunterladen
+
+Fertige Programme für Linux (x86_64), Windows (x86_64) und macOS (Apple Silicon) gibt es unter [Releases](https://github.com/MarioS271/virtual-engine/releases). Jeder Stand von `main` wird dort automatisch veröffentlicht; das oberste Release ist das neueste.
+
+- **Windows:** Zip entpacken, `virtual-engine.exe` starten.
+- **Linux:** Archiv entpacken, `./virtual-engine` starten. Gebraucht wird die ALSA-Bibliothek (`libasound2`), die auf den meisten Systemen schon installiert ist.
+- **macOS:** Archiv entpacken. Das Programm ist nicht signiert; vor dem ersten Start einmal `xattr -d com.apple.quarantine virtual-engine` im entpackten Ordner ausführen, dann `./virtual-engine` starten.
 
 ## Bauen und starten
 

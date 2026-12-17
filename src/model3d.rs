@@ -70,6 +70,33 @@ const RUBBER: Material = material(0.05, 0.05, 0.055, 0.0, 0.7);
 const SPRING: Material = material(0.16, 0.30, 0.20, 0.6, 0.45);
 const IRON: Material = material(0.24, 0.22, 0.21, 0.6, 0.75);
 const EXHAUST_VALVE: Material = material(0.50, 0.42, 0.37, 0.9, 0.4);
+const WOOD: Material = material(0.42, 0.24, 0.10, 0.0, 0.35);
+const TIP_PAINT: Material = material(0.95, 0.72, 0.05, 0.0, 0.45);
+const STAND: Material = material(0.10, 0.11, 0.12, 0.4, 0.55);
+
+/// Angles of everything that turns, at one instant.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Spin {
+    /// Crank angle, degrees (0..720).
+    pub crank: f32,
+    /// Turbocharger wheel angle, radians.
+    pub turbo: f32,
+    /// Propeller angle, radians.
+    pub prop: f32,
+}
+
+impl Spin {
+    /// These angles turned back by `f` times `by`.
+    pub fn back(self, by: Spin, f: f32) -> Spin {
+        Spin { crank: self.crank - by.crank * f, turbo: self.turbo - by.turbo * f, prop: self.prop - by.prop * f }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Prop {
+    radius: f32,
+    blades: usize,
+}
 
 /// What changes from frame to frame.
 #[derive(Clone, Copy, Default)]
@@ -99,6 +126,8 @@ struct Cyl {
     pin0: f32,
     /// Exhaust collector this cylinder feeds.
     pipe: usize,
+    /// Its rod hangs off a knuckle pin on the master rod (radial engines) instead of the crank pin.
+    link: bool,
 }
 
 struct Collector {
@@ -132,6 +161,12 @@ pub struct EngineModel {
     accent: Vec3,
     /// The cylinder that lets go when the engine blows.
     broken: usize,
+    /// Radial engines: radius of the knuckle pins on the master rod hub and length of the
+    /// articulated rods.
+    knuckle_r: f32,
+    link_l: f32,
+    /// The propeller the engine turns, if its load is one.
+    prop: Option<Prop>,
     /// Bounding sphere and floor height, for the camera and the ground.
     pub center: Vec3,
     pub radius: f32,
@@ -187,65 +222,201 @@ const INTAKE_OPENS: f32 = 340.0;
 
 /// A part thrown out of the engine.
 struct Flight {
-    start: Vec3,
+    /// The part as it sat in the engine.
+    part: Part,
     vel: Vec3,
-    /// Height of its centre above the ground when it lies there.
-    size: f32,
-    mesh: Mesh,
-    scale: Vec3,
-    m: Material,
+    spin_axis: Vec3,
+    /// Tumbling speed, rad/s.
+    spin: f32,
+    /// It leaves glowing hot.
     hot: bool,
 }
 
 impl Flight {
-    /// Ballistic flight until it hits the ground, then a slide to a stop.
-    fn draw(&self, o: &mut Out, rng: &mut Rng, t: f32, floor: f32) {
+    /// Random tumble for a part thrown with `vel`; large parts turn slower.
+    fn new(part: Part, vel: Vec3, hot: bool, rng: &mut Rng) -> Self {
         let spin_axis = Vec3::new(rng.bipolar(), rng.bipolar(), rng.bipolar()).normalize_or(Vec3::X);
-        let spin = 8.0 + 14.0 * rng.uniform();
-        let g = 9.81;
-        let (vy, y0) = (self.vel.y, self.start.y - (floor + self.size));
-        let t_hit = (vy + (vy * vy + 2.0 * g * y0.max(0.0)).sqrt()) / g;
-        let fall = |t: f32| self.start + self.vel * t + Vec3::new(0.0, -0.5 * g * t * t, 0.0);
-        let (pos, angle) = if t < t_hit {
-            (fall(t), spin * t)
+        let size = (0..3).map(|i| part.xf.col(i).truncate().length()).fold(0.0, f32::max);
+        let spin = (6.0 + 16.0 * rng.uniform()) / (1.0 + 8.0 * size);
+        Self { part, vel, spin_axis, spin, hot }
+    }
+
+    fn draw(&self, o: &mut Out, t: f32, floor: f32) {
+        let mut part = self.part;
+        part.xf = self.motion(t, floor) * part.xf;
+        if self.hot && part.pass == Pass::Opaque {
+            part.emit += Vec3::new(1.0, 0.35, 0.05) * 2.5 * (-t / 1.2).exp();
+        }
+        o.parts.push(part);
+    }
+
+    /// Rigid motion from where the part sat to where it is `t` seconds after the explosion:
+    /// ballistic, tumbling flight until a corner touches the ground, then it tips over onto
+    /// its flattest side and slides to a stop.
+    fn motion(&self, t: f32, floor: f32) -> Mat4 {
+        const G: f32 = 9.81;
+        const STEP: f32 = 1.0 / 120.0;
+        let rest = self.part.xf;
+        let start = rest.w_axis.truncate();
+        // The part's shape, centred on the origin.
+        let shape = Mat4::from_cols(rest.x_axis, rest.y_axis, rest.z_axis, Vec4::W);
+        let turn = |t: f32| Quat::from_axis_angle(self.spin_axis, self.spin * t);
+        let fall = |t: f32| start + self.vel * t + Vec3::new(0.0, -0.5 * G * t * t, 0.0);
+        // Half the height of the part's bounding box turned by `q`.
+        let half_height = |q: Quat| 0.5 * (0..3).map(|i| (q * shape.col(i).truncate()).y.abs()).sum::<f32>();
+        let touches = |t: f32| fall(t).y - half_height(turn(t)) <= floor;
+
+        let mut t_hit = 0.0;
+        while t_hit < t && !touches(t_hit) {
+            t_hit += STEP;
+        }
+        let (pos, q) = if t_hit >= t && !touches(t) {
+            (fall(t), turn(t))
         } else {
+            // Settle onto the side whose axis is short and already close to vertical.
+            let q_land = turn(t_hit);
+            let axis = (0..3)
+                .map(|i| q_land * shape.col(i).truncate())
+                .min_by(|a, b| {
+                    let score = |v: &Vec3| v.length() / (0.3 + v.normalize_or_zero().y.abs());
+                    score(a).total_cmp(&score(b))
+                })
+                .unwrap_or(Vec3::Y)
+                .normalize_or(Vec3::Y);
+            let flat = Quat::from_rotation_arc(axis, if axis.y >= 0.0 { Vec3::Y } else { Vec3::NEG_Y }) * q_land;
+            let s = t - t_hit;
+            let tip = 1.0 - (-s * 9.0).exp();
+            let q = q_land.slerp(flat, tip);
             let land = fall(t_hit);
-            let slide = (1.0 - (-(t - t_hit) * 3.0).exp()) / 3.0;
-            let h = Vec3::new(self.vel.x, 0.0, self.vel.z) * 0.5;
-            (Vec3::new(land.x + h.x * slide, floor + self.size, land.z + h.z * slide), spin * (t_hit + 0.3 * slide))
+            let slide = (1.0 - (-s * 4.0).exp()) / 4.0;
+            let h = Vec3::new(self.vel.x, 0.0, self.vel.z) * 0.5 * slide;
+            (Vec3::new(land.x + h.x, floor + half_height(q), land.z + h.z), q)
         };
-        let xf = Mat4::from_scale_rotation_translation(self.scale, Quat::from_axis_angle(spin_axis, angle), pos);
-        let heat = if self.hot { 2.5 * (-t / 1.2).exp() } else { 0.0 };
-        o.hot(self.mesh, xf, self.m, Vec3::new(1.0, 0.35, 0.05) * heat);
+        Mat4::from_rotation_translation(q, pos) * Mat4::from_translation(-start)
     }
 }
 
-struct Out<'a>(&'a mut Vec<Part>);
+/// The engine has blown: parts drawn with `Out::loose` may be torn off and thrown.
+#[derive(Clone, Copy)]
+struct Blast {
+    /// Seconds since the explosion.
+    t: f32,
+    /// Where it went off.
+    at: Vec3,
+    /// Distance over which it tears parts off.
+    reach: f32,
+    floor: f32,
+}
 
-impl Out<'_> {
+/// Names a part (or group of parts) the explosion may tear off, so it makes the same choice
+/// for it in every frame.
+#[derive(Clone, Copy)]
+struct Id(u32);
+
+impl Id {
+    fn new(name: &str) -> Self {
+        Self(fnv1a(0x811C_9DC5, name.as_bytes()))
+    }
+
+    /// The `i`-th of several parts with this name.
+    fn at(self, i: usize) -> Self {
+        Self(fnv1a(self.0, &(i as u32).to_le_bytes()))
+    }
+}
+
+fn fnv1a(mut h: u32, bytes: &[u8]) -> u32 {
+    for &byte in bytes {
+        h ^= byte as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    h
+}
+
+struct Out<'a> {
+    parts: &'a mut Vec<Part>,
+    blast: Option<Blast>,
+}
+
+impl<'a> Out<'a> {
+    fn new(parts: &'a mut Vec<Part>, blast: Option<Blast>) -> Self {
+        Self { parts, blast }
+    }
+
+    fn push(&mut self, part: Part) {
+        self.parts.push(part);
+    }
+
+    /// Draws what `draw` draws as parts the explosion may tear off, each one on its own with
+    /// probability `chance` (less further from the blast). Within the group a part is known
+    /// by its place in the order `draw` draws them.
+    fn loose(&mut self, chance: f32, id: Id, draw: impl FnOnce(&mut Out)) {
+        for (k, mut part) in Self::collect(draw).into_iter().enumerate() {
+            if let Some(m) = self.tear(chance, id.at(k), part.xf) {
+                part.xf = m * part.xf;
+            }
+            self.parts.push(part);
+        }
+    }
+
+    /// Like `loose`, but everything `draw` draws holds together and flies as one piece
+    /// whose bounding box is `bounds`.
+    fn loose_whole(&mut self, chance: f32, id: Id, bounds: Mat4, draw: impl FnOnce(&mut Out)) {
+        let torn = self.tear(chance, id, bounds);
+        for mut part in Self::collect(draw) {
+            if let Some(m) = torn {
+                part.xf = m * part.xf;
+            }
+            self.parts.push(part);
+        }
+    }
+
+    fn collect(draw: impl FnOnce(&mut Out)) -> Vec<Part> {
+        let mut parts = Vec::new();
+        draw(&mut Out::new(&mut parts, None));
+        parts
+    }
+
+    /// Whether the explosion tears off the part `id` with bounding box `bounds`. If so,
+    /// returns the rigid motion that moves it from where it sat to where it is now.
+    fn tear(&self, chance: f32, id: Id, bounds: Mat4) -> Option<Mat4> {
+        let blast = self.blast?;
+        let mut rng = Rng::new(id.0);
+        rng.uniform();
+        let off = bounds.w_axis.truncate() - blast.at;
+        let d = off.length() / blast.reach;
+        if rng.uniform() >= chance * 0.97 * (-d * d).exp() {
+            return None;
+        }
+        let away = off.normalize_or(Vec3::Y);
+        let dir = (away + Vec3::new(0.0, 0.9, 0.0) + Vec3::new(rng.bipolar(), rng.bipolar(), rng.bipolar()) * 0.6).normalize_or(Vec3::Y);
+        let speed = (1.6 + 3.0 * rng.uniform()) / (1.0 + 0.5 * d);
+        let shape = Part { mesh: Mesh::Cube, pass: Pass::Opaque, xf: bounds, color: Vec4::ONE, mat: Vec4::ZERO, emit: Vec3::ZERO };
+        Some(Flight::new(shape, dir * speed, false, &mut rng).motion(blast.t, blast.floor))
+    }
+
     fn solid(&mut self, mesh: Mesh, xf: Mat4, m: Material) {
         self.hot(mesh, xf, m, Vec3::ZERO);
     }
 
     fn hot(&mut self, mesh: Mesh, xf: Mat4, m: Material, glow: Vec3) {
-        self.0.push(Part { mesh, pass: Pass::Opaque, xf, color: m.color.extend(1.0), mat: Vec4::new(m.metal, m.rough, 0.0, 0.0), emit: glow });
+        self.push(Part { mesh, pass: Pass::Opaque, xf, color: m.color.extend(1.0), mat: Vec4::new(m.metal, m.rough, 0.0, 0.0), emit: glow });
     }
 
     fn ghost(&mut self, mesh: Mesh, xf: Mat4, tint: Vec3, alpha: f32) {
-        self.0.push(Part { mesh, pass: Pass::Ghost, xf, color: tint.extend(alpha), mat: Vec4::new(0.0, 0.5, 0.0, 0.0), emit: Vec3::ZERO });
+        self.push(Part { mesh, pass: Pass::Ghost, xf, color: tint.extend(alpha), mat: Vec4::new(0.0, 0.5, 0.0, 0.0), emit: Vec3::ZERO });
     }
 
     /// Glowing volume; spheres fade out towards their silhouette, other shapes keep some edge.
     fn glow(&mut self, mesh: Mesh, xf: Mat4, color: Vec3, strength: f32) {
         if strength > 1e-3 {
             let edge = if mesh == Mesh::Sphere { 0.0 } else { 0.25 };
-            self.0.push(Part { mesh, pass: Pass::Glow, xf, color: color.extend(1.0), mat: Vec4::new(0.0, edge, strength, 0.0), emit: Vec3::ZERO });
+            self.parts.push(Part { mesh, pass: Pass::Glow, xf, color: color.extend(1.0), mat: Vec4::new(0.0, edge, strength, 0.0), emit: Vec3::ZERO });
         }
     }
 
     /// Soft, dense-in-the-middle puff of smoke.
     fn smoke(&mut self, xf: Mat4, tint: Vec3, alpha: f32) {
-        self.0.push(Part { mesh: Mesh::Sphere, pass: Pass::Ghost, xf, color: tint.extend(alpha), mat: Vec4::new(0.0, 1.0, 0.0, KIND_SMOKE), emit: Vec3::ZERO });
+        self.parts.push(Part { mesh: Mesh::Sphere, pass: Pass::Ghost, xf, color: tint.extend(alpha), mat: Vec4::new(0.0, 1.0, 0.0, KIND_SMOKE), emit: Vec3::ZERO });
     }
 }
 
@@ -256,9 +427,10 @@ impl EngineModel {
         let r = g.stroke_mm * 0.5e-3;
         let l = 3.3 * r;
         let n = spec.cylinders();
-        let pitch = 1.17 * b;
+        let radial = g.arrangement == Arrangement::Radial;
+        let pitch = if radial { 0.0 } else { 1.17 * b };
         let stagger = match g.arrangement {
-            Arrangement::Inline => 0.0,
+            Arrangement::Inline | Arrangement::Radial => 0.0,
             Arrangement::V(_) => 0.3 * b,
             Arrangement::Boxer => 0.5 * b,
         };
@@ -281,15 +453,20 @@ impl EngineModel {
         let rot = -1.0;
         let bank_angles = |swap: bool| -> [f32; 2] {
             let a = match g.arrangement {
-                Arrangement::Inline => [90.0, 90.0],
+                Arrangement::Inline | Arrangement::Radial => [90.0, 90.0],
                 Arrangement::V(v) => [90.0 + v * 0.5, 90.0 - v * 0.5],
                 Arrangement::Boxer => [180.0, 0.0],
             };
             if swap { [a[1], a[0]] } else { a }
         };
+        // Direction of each cylinder, degrees. A radial's cylinders sit where the single crank
+        // pin is when each of them fires, cylinder 1 at the top.
+        let cyl_angle = |angles: [f32; 2], i: usize| -> f32 {
+            if radial { 90.0 + rot * spec.firing_angle(i) } else { angles[g.bank[i]] }
+        };
         let pin_of = |angles: [f32; 2], i: usize| -> f32 {
             let tdc = spec.firing_angle(i) - EXHAUST_OPENS;
-            (angles[g.bank[i]] - rot * tdc).rem_euclid(360.0)
+            (cyl_angle(angles, i) - rot * tdc).rem_euclid(360.0)
         };
         // Pick the bank assignment that lets opposite cylinders share crank pins.
         let mismatch = |swap: bool| -> f32 {
@@ -303,17 +480,27 @@ impl EngineModel {
 
         let cyls: Vec<Cyl> = (0..n)
             .map(|i| {
-                let a = angles[g.bank[i]].to_radians();
+                let a = cyl_angle(angles, i).to_radians();
                 let axis = Vec2::new(a.cos(), a.sin());
                 let up_perp = Vec2::Y - axis * axis.y;
-                let side = if up_perp.length() > 0.1 { up_perp.normalize() } else { Vec2::NEG_X };
-                Cyl { bank: g.bank[i], z: zs[i], axis, side, fire: spec.firing_angle(i), pin0: pin_of(angles, i), pipe: spec.pipe_of[i] }
+                let side = if radial {
+                    axis.perp()
+                } else if up_perp.length() > 0.1 {
+                    up_perp.normalize()
+                } else {
+                    Vec2::NEG_X
+                };
+                Cyl { bank: g.bank[i], z: zs[i], axis, side, fire: spec.firing_angle(i), pin0: pin_of(angles, i), pipe: spec.pipe_of[i], link: radial && i > 0 }
             })
             .collect();
 
         let deck = r + l + 0.35 * b;
-        let z_front = zs.iter().copied().fold(f32::MIN, f32::max) + 0.62 * b;
-        let z_rear = zs.iter().copied().fold(f32::MAX, f32::min) - 0.62 * b;
+        // A radial has its nose case in front and the intake diffuser and accessory case behind.
+        let (z_front, z_rear) = if radial {
+            (1.3 * b, -1.8 * b)
+        } else {
+            (zs.iter().copied().fold(f32::MIN, f32::max) + 0.62 * b, zs.iter().copied().fold(f32::MAX, f32::min) - 0.62 * b)
+        };
 
         let accent = if spec.name.starts_with("V12") || spec.name.contains("Flatplane") || spec.name.starts_with("V10") {
             Vec3::new(0.55, 0.02, 0.015)
@@ -323,6 +510,8 @@ impl EngineModel {
             Vec3::new(0.03, 0.03, 0.035)
         } else if matches!(g.arrangement, Arrangement::Boxer) {
             Vec3::new(0.5, 0.03, 0.03)
+        } else if radial {
+            Vec3::new(0.06, 0.16, 0.08)
         } else if n == 6 {
             Vec3::new(0.02, 0.05, 0.15)
         } else {
@@ -344,19 +533,23 @@ impl EngineModel {
             z_rear,
             collectors: Vec::new(),
             accent,
-            broken: n / 2,
+            // A radial's second cylinder points up and outwards, so its piston flies clear.
+            broken: if radial { 1 } else { n / 2 },
+            knuckle_r: 0.4 * b,
+            link_l: l - 0.4 * b,
+            prop: spec.load.propeller().map(|p| Prop { radius: 0.5 * p.diameter, blades: p.blades }),
             center: Vec3::ZERO,
             radius: 1.0,
             floor: 0.0,
             footprint: Vec2::ONE,
         };
-        model.collectors = model.plan_exhaust(spec.turbo.is_some());
+        model.collectors = if radial { Vec::new() } else { model.plan_exhaust(spec.turbo.is_some()) };
 
         // Bounding box of the whole engine.
         let mut parts = Vec::new();
         let pose = Pose::default();
         model.static_parts(&pose, &mut parts);
-        model.moving_parts(&pose, 0.0, 0.0, &mut parts);
+        model.moving_parts(&pose, Spin::default(), &mut parts);
         let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
         for p in parts.iter().filter(|p| p.mat.w != KIND_GROUND) {
             for corner in 0..8 {
@@ -369,6 +562,12 @@ impl EngineModel {
                 lo = lo.min(w);
                 hi = hi.max(w);
             }
+        }
+        if let Some(prop) = model.prop {
+            // The whole propeller disc, whatever angle the blades stopped at.
+            let (rp, zp) = (prop.radius, model.prop_z());
+            lo = lo.min(Vec3::new(-rp, -rp, zp));
+            hi = hi.max(Vec3::new(rp, rp, zp));
         }
         model.center = (lo + hi) * 0.5;
         model.radius = (hi - lo).length() * 0.5;
@@ -420,6 +619,53 @@ impl EngineModel {
         pu + (self.l * self.l - pw * pw).max(0.0).sqrt()
     }
 
+    /// The engine turns a propeller, whose tips sweep much further than anything else.
+    pub fn has_propeller(&self) -> bool {
+        self.prop.is_some()
+    }
+
+    fn radial(&self) -> bool {
+        self.arrangement == Arrangement::Radial
+    }
+
+    /// Where the rod's lower end sits (crank pin, or knuckle pin on a radial's master rod)
+    /// and the piston pin's distance from the crank axis.
+    fn rod(&self, c: &Cyl, theta: f32) -> (Vec2, f32) {
+        let pin = self.pin(c, theta);
+        if !c.link {
+            return (pin, self.piston(c, pin));
+        }
+        let knuckle = self.knuckle(c, theta);
+        let ku = knuckle.dot(c.axis);
+        let kw = knuckle.dot(c.axis.perp());
+        (knuckle, ku + (self.link_l * self.link_l - kw * kw).max(0.0).sqrt())
+    }
+
+    /// Angle (radians) the master rod swings away from its cylinder's axis.
+    fn swing(&self, theta: f32) -> f32 {
+        let m = &self.cyls[0];
+        let pin = self.pin(m, theta);
+        let d = m.axis * self.piston(m, pin) - pin;
+        m.axis.perp_dot(d).atan2(m.axis.dot(d))
+    }
+
+    /// Knuckle pin of an articulated rod: fixed on the master rod hub, so it turns with the
+    /// master rod's swing.
+    fn knuckle(&self, c: &Cyl, theta: f32) -> Vec2 {
+        self.pin(c, theta) + rotate(c.axis, self.swing(theta)) * self.knuckle_r
+    }
+
+    /// Radius of a radial's crankcase.
+    fn case_r(&self) -> f32 {
+        self.l - self.r + 0.05 * self.bore
+    }
+
+    /// Axial position of the propeller: on the nose case of a radial, ahead of the pulley
+    /// otherwise.
+    fn prop_z(&self) -> f32 {
+        self.z_front + if self.radial() { 0.25 } else { 0.9 } * self.bore
+    }
+
     /// Position in the four-stroke cycle, degrees: 0 = top dead centre at ignition.
     fn cycle(&self, c: &Cyl, theta: f32) -> f32 {
         wrap720(theta - c.fire + EXHAUST_OPENS)
@@ -437,7 +683,7 @@ impl EngineModel {
 
     /// Parts that do not move with the crank (they may still change colour).
     pub fn static_parts(&self, pose: &Pose, out: &mut Vec<Part>) {
-        let mut o = Out(out);
+        let mut o = Out::new(out, self.blast(pose));
         let b = self.bore;
         let deck = self.deck;
         let bottom = self.l - self.r - 0.3 * b;
@@ -446,7 +692,7 @@ impl EngineModel {
         // Ground: a wide flat disc, shaded procedurally (see-through, drawn before the other
         // see-through parts).
         let floor = self.floor;
-        o.0.push(Part {
+        o.parts.push(Part {
             mesh: Mesh::Cylinder,
             pass: Pass::Ghost,
             xf: Mat4::from_scale_rotation_translation(
@@ -461,6 +707,13 @@ impl EngineModel {
 
         // Main bearing journal through the whole crank.
         o.solid(Mesh::Cylinder, cyl_z(Vec3::new(0.0, 0.0, (self.z_front + self.z_rear) * 0.5), 0.23 * b, self.z_front - self.z_rear + 0.4 * b), STEEL);
+        if let Some(prop) = self.prop {
+            self.test_stand(&mut o, prop);
+        }
+        if self.radial() {
+            self.radial_static(&mut o, pose, charred);
+            return;
+        }
 
         let banks = self.cyls.iter().map(|c| c.bank).max().unwrap_or(0) + 1;
         let block_tint = Vec3::new(0.55, 0.68, 0.9) * charred;
@@ -476,14 +729,18 @@ impl EngineModel {
             o.ghost(Mesh::Cube, cuboid(v3(c0.axis * (bottom + deck) * 0.5, zc), x, y, z, Vec3::new(1.3 * b, deck - bottom, len)), block_tint, 0.05);
             // Cylinder head and valve cover.
             o.ghost(Mesh::Cube, cuboid(v3(c0.axis * (deck + 0.42 * b), zc), x, y, z, Vec3::new(1.3 * b, 0.84 * b, len)), block_tint, 0.06);
-            o.ghost(Mesh::Cube, cuboid(v3(c0.axis * (deck + 1.0 * b), zc), x, y, z, Vec3::new(1.15 * b, 0.3 * b, len - 0.1 * b)), self.accent * charred, 0.35);
+            o.loose(1.0, Id::new("valve cover").at(bank), |o| {
+                o.ghost(Mesh::Cube, cuboid(v3(c0.axis * (deck + 1.0 * b), zc), x, y, z, Vec3::new(1.15 * b, 0.3 * b, len - 0.1 * b)), self.accent * charred, 0.35);
+            });
 
             if !self.pushrods {
                 // Overhead camshafts above the valves.
-                for (s, _, _) in self.valve_layout().into_iter().step_by(2) {
-                    let p = c0.axis * (deck + 0.75 * b) + c0.side * s;
-                    o.solid(Mesh::Cylinder, cyl_z(v3(p, zc), 0.055 * b, len - 0.1 * b), STEEL);
-                }
+                o.loose(0.8, Id::new("camshafts").at(bank), |o| {
+                    for (s, _, _) in self.valve_layout().into_iter().step_by(2) {
+                        let p = c0.axis * (deck + 0.75 * b) + c0.side * s;
+                        o.solid(Mesh::Cylinder, cyl_z(v3(p, zc), 0.055 * b, len - 0.1 * b), STEEL);
+                    }
+                });
             }
 
             // Intake: runner per cylinder into the plenum.
@@ -491,20 +748,26 @@ impl EngineModel {
             let intake_tint = Vec3::new(0.35, 0.4, 0.5) * charred;
             if bank == 0 || self.arrangement == Arrangement::Inline {
                 let full = self.z_front - self.z_rear;
-                o.ghost(Mesh::Cylinder, cyl_z(v3(plenum, (self.z_front + self.z_rear) * 0.5), 0.4 * b, full), intake_tint, 0.1);
+                o.loose(0.6, Id::new("plenum").at(bank), |o| {
+                    o.ghost(Mesh::Cylinder, cyl_z(v3(plenum, (self.z_front + self.z_rear) * 0.5), 0.4 * b, full), intake_tint, 0.1);
+                });
             }
-            for c in &members {
-                o.ghost(Mesh::Cylinder, cyl_between(self.port(c, 1.0), v3(plenum, c.z), 0.15 * b), intake_tint, 0.1);
-            }
+            o.loose(1.0, Id::new("runners").at(bank), |o| {
+                for c in &members {
+                    o.ghost(Mesh::Cylinder, cyl_between(self.port(c, 1.0), v3(plenum, c.z), 0.15 * b), intake_tint, 0.1);
+                }
+            });
         }
 
         // Cylinder liners.
-        for c in &self.cyls {
+        for (i, c) in self.cyls.iter().enumerate() {
             o.ghost(Mesh::Cylinder, cyl_between(v3(c.axis * bottom, c.z), v3(c.axis * deck, c.z), 0.53 * b), block_tint, 0.04);
             // Spark plug or injector.
             let (m, rad) = if self.diesel { (RUBBER, 0.05 * b) } else { (CERAMIC, 0.06 * b) };
             let plug = c.side * if self.valves >= 4 { 0.0 } else { 0.32 * b };
-            o.solid(Mesh::Cylinder, cyl_between(v3(c.axis * (deck + 0.03 * b) + plug, c.z), v3(c.axis * (deck + 1.05 * b) + plug, c.z), rad), m);
+            o.loose(1.0, Id::new("plug").at(i), |o| {
+                o.solid(Mesh::Cylinder, cyl_between(v3(c.axis * (deck + 0.03 * b) + plug, c.z), v3(c.axis * (deck + 1.05 * b) + plug, c.z), rad), m);
+            });
         }
 
         // Crankcase and oil pan.
@@ -512,39 +775,45 @@ impl EngineModel {
         let zc = (self.z_front + self.z_rear) * 0.5;
         let zl = self.z_front - self.z_rear;
         o.ghost(Mesh::Cube, cuboid(Vec3::new(0.0, -0.1 * b, zc), Vec3::X, Vec3::Y, Vec3::Z, Vec3::new(2.0 * case_half, 2.0 * case_half - 0.2 * b, zl)), block_tint, 0.05);
-        o.ghost(
-            Mesh::Cube,
-            cuboid(Vec3::new(0.0, -case_half - 0.45 * b, zc), Vec3::X, Vec3::Y, Vec3::Z, Vec3::new(2.0 * case_half - 0.3 * b, 0.9 * b, zl - 0.3 * b)),
-            Vec3::new(0.2, 0.22, 0.26) * charred,
-            0.14,
-        );
+        o.loose(0.6, Id::new("oil pan"), |o| {
+            o.ghost(
+                Mesh::Cube,
+                cuboid(Vec3::new(0.0, -case_half - 0.45 * b, zc), Vec3::X, Vec3::Y, Vec3::Z, Vec3::new(2.0 * case_half - 0.3 * b, 0.9 * b, zl - 0.3 * b)),
+                Vec3::new(0.2, 0.22, 0.26) * charred,
+                0.14,
+            );
+        });
 
         // Exhaust, glowing with heat.
         let t = ((pose.heat - 0.35) / 0.65).clamp(0.0, 1.0);
         let glow = Vec3::new(1.0, 0.12 + 0.15 * t, 0.02 + 0.02 * t) * (t * t * 0.9);
         let iron = Material { color: IRON.color * charred, ..IRON };
-        for c in &self.cyls {
+        for (i, c) in self.cyls.iter().enumerate() {
             let col = &self.collectors[c.pipe.min(self.collectors.len() - 1)];
             let p0 = self.port(c, -1.0);
             let p1 = p0 - v3(c.side * 0.55 * b, 0.0);
             let p2 = Vec3::new(col.a.x, col.a.y, c.z);
-            o.hot(Mesh::Sphere, Mat4::from_scale_rotation_translation(Vec3::splat(0.34 * b), Quat::IDENTITY, p1), iron, glow);
-            o.hot(Mesh::Cylinder, cyl_between(p0, p1, 0.17 * b), iron, glow);
-            o.hot(Mesh::Cylinder, cyl_between(p1, p2, 0.17 * b), iron, glow);
+            o.loose(1.0, Id::new("header").at(i), |o| {
+                o.hot(Mesh::Sphere, Mat4::from_scale_rotation_translation(Vec3::splat(0.34 * b), Quat::IDENTITY, p1), iron, glow);
+                o.hot(Mesh::Cylinder, cyl_between(p0, p1, 0.17 * b), iron, glow);
+                o.hot(Mesh::Cylinder, cyl_between(p1, p2, 0.17 * b), iron, glow);
+            });
         }
-        for col in &self.collectors {
-            o.hot(Mesh::Cylinder, cyl_between(col.a, col.b, 0.26 * b), iron, glow);
-            if let Some(tb) = col.turbo {
-                // Turbine (hot side) and compressor housing next to it.
-                let turbine = tb.centre + Vec3::new(0.0, 0.0, 0.25 * b);
-                o.hot(Mesh::Cylinder, cyl_z(turbine, 0.5 * b, 0.42 * b), iron, glow);
-                o.hot(Mesh::Cylinder, cyl_between(Vec3::new(col.a.x, col.a.y, turbine.z), turbine, 0.2 * b), iron, glow);
-                o.ghost(Mesh::Cylinder, cyl_z(tb.centre - Vec3::new(0.0, 0.0, 0.25 * b), 0.48 * b, 0.4 * b), Vec3::new(0.7, 0.75, 0.8) * charred, 0.18);
-                o.solid(Mesh::Cylinder, cyl_z(tb.centre - Vec3::new(0.0, 0.0, 0.25 * b), 0.12 * b, 0.42 * b), ALUMINIUM);
-                self.tailpipe(&mut o, turbine, iron, glow * 0.6);
-            } else {
-                self.tailpipe(&mut o, col.b, iron, glow * 0.7);
-            }
+        for (k, col) in self.collectors.iter().enumerate() {
+            o.loose(0.6, Id::new("collector").at(k), |o| o.hot(Mesh::Cylinder, cyl_between(col.a, col.b, 0.26 * b), iron, glow));
+            o.loose(1.0, Id::new("turbo and tailpipe").at(k), |o| {
+                if let Some(tb) = col.turbo {
+                    // Turbine (hot side) and compressor housing next to it.
+                    let turbine = tb.centre + Vec3::new(0.0, 0.0, 0.25 * b);
+                    o.hot(Mesh::Cylinder, cyl_z(turbine, 0.5 * b, 0.42 * b), iron, glow);
+                    o.hot(Mesh::Cylinder, cyl_between(Vec3::new(col.a.x, col.a.y, turbine.z), turbine, 0.2 * b), iron, glow);
+                    o.ghost(Mesh::Cylinder, cyl_z(tb.centre - Vec3::new(0.0, 0.0, 0.25 * b), 0.48 * b, 0.4 * b), Vec3::new(0.7, 0.75, 0.8) * charred, 0.18);
+                    o.solid(Mesh::Cylinder, cyl_z(tb.centre - Vec3::new(0.0, 0.0, 0.25 * b), 0.12 * b, 0.42 * b), ALUMINIUM);
+                    self.tailpipe(o, turbine, iron, glow * 0.6);
+                } else {
+                    self.tailpipe(o, col.b, iron, glow * 0.7);
+                }
+            });
         }
 
         if self.pushrods {
@@ -557,7 +826,7 @@ impl EngineModel {
     fn plenum(&self, c: &Cyl) -> Vec2 {
         let b = self.bore;
         match self.arrangement {
-            Arrangement::Inline => c.axis * (self.deck + 0.3 * b) + c.side * 1.5 * b,
+            Arrangement::Inline | Arrangement::Radial => c.axis * (self.deck + 0.3 * b) + c.side * 1.5 * b,
             Arrangement::V(v) => Vec2::new(0.0, (self.deck + 0.55 * b) * (v * 0.5).to_radians().cos()),
             Arrangement::Boxer => Vec2::new(0.0, self.r + 1.1 * b),
         }
@@ -582,60 +851,37 @@ impl EngineModel {
         self.r + 0.75 * self.bore
     }
 
-    /// Parts that move with the crank at angle `theta` (degrees).
-    pub fn moving_parts(&self, pose: &Pose, theta: f32, turbo_angle: f32, out: &mut Vec<Part>) {
-        let mut o = Out(out);
+    /// Parts that move: everything turned by the crank, the turbo wheels and the propeller.
+    pub fn moving_parts(&self, pose: &Pose, spin: Spin, out: &mut Vec<Part>) {
+        let mut o = Out::new(out, self.blast(pose));
         let b = self.bore;
         let deck = self.deck;
         let blown = pose.blown;
+        let theta = spin.crank;
 
-        // Crank pins and webs.
-        let mut order: Vec<usize> = (0..self.cyls.len()).collect();
-        order.sort_by(|&i, &j| self.cyls[j].z.total_cmp(&self.cyls[i].z));
-        for (k, &i) in order.iter().enumerate() {
-            let c = &self.cyls[i];
-            let pin = self.pin(c, theta);
-            o.solid(Mesh::Cylinder, cyl_z(v3(pin, c.z), 0.2 * b, 0.27 * b), STEEL);
-            for dir in [-1.0f32, 1.0] {
-                let nb = if dir > 0.0 { k.checked_sub(1).map(|j| order[j]) } else { order.get(k + 1).copied() };
-                let near = nb.filter(|&j| (self.cyls[j].z - c.z).abs() < 0.6 * b);
-                match near {
-                    Some(j) if ang_dist(self.cyls[j].pin0, c.pin0) < 5.0 => {}
-                    Some(j) => {
-                        // Connecting web between two pins at different angles; drawn once.
-                        if dir < 0.0 {
-                            let other = &self.cyls[j];
-                            let p2 = self.pin(other, theta);
-                            let along = (p2 - pin).normalize_or(Vec2::X);
-                            let mid = v3((pin + p2) * 0.5, (c.z + other.z) * 0.5);
-                            let gap = ((c.z - other.z).abs() - 0.27 * b).max(0.06 * b);
-                            o.solid(Mesh::Cube, cuboid(mid, v3(along, 0.0), v3(along.perp(), 0.0), Vec3::Z, Vec3::new((p2 - pin).length() + 0.45 * b, 0.5 * b, gap)), FORGED);
-                        }
-                    }
-                    None => {
-                        let d = pin.normalize_or(Vec2::X);
-                        let z = c.z + dir * 0.18 * b;
-                        o.solid(Mesh::Cube, cuboid(v3(d * (self.r - 0.08 * b) * 0.5, z), v3(d, 0.0), v3(d.perp(), 0.0), Vec3::Z, Vec3::new(self.r + 0.52 * b, 0.52 * b, 0.09 * b)), FORGED);
-                        o.solid(Mesh::Cylinder, cyl_z(v3(-d * 0.18 * b, z), 0.5 * b, 0.09 * b), FORGED);
-                    }
-                }
-            }
+        if self.radial() {
+            self.radial_crank(&mut o, theta);
+        } else {
+            self.crank(&mut o, theta);
         }
 
         for (i, c) in self.cyls.iter().enumerate() {
-            let pin = self.pin(c, theta);
-            let x = self.piston(c, pin);
+            let (end, x) = self.rod(c, theta);
             let pp = c.axis * x;
             let cyc = self.cycle(c, theta);
             let broken = blown.is_some() && i == self.broken;
 
-            // Connecting rod and piston (the broken cylinder's leave the engine).
-            let rod_dir = (pp - pin).normalize_or(c.axis);
-            o.solid(Mesh::Cylinder, cyl_z(v3(pin, c.z), 0.26 * b, 0.21 * b), FORGED);
+            // Connecting rod and piston (the broken cylinder's leave the engine). A radial's
+            // big end is the master rod hub, drawn with the crank.
+            let rod_dir = (pp - end).normalize_or(c.axis);
+            let rod_w = if c.link { 0.12 * b } else { 0.17 * b };
+            if !self.radial() {
+                o.solid(Mesh::Cylinder, cyl_z(v3(end, c.z), 0.26 * b, 0.21 * b), FORGED);
+            }
             if broken {
-                self.debris(&mut o, c, pin, pp, blown.unwrap_or(0.0));
+                self.debris(&mut o, c, end, x, rod_w, blown.unwrap_or(0.0));
             } else {
-                o.solid(Mesh::Cube, cuboid(v3((pin + pp) * 0.5, c.z), v3(rod_dir.perp(), 0.0), v3(rod_dir, 0.0), Vec3::Z, Vec3::new(0.17 * b, (pp - pin).length(), 0.12 * b)), FORGED);
+                o.solid(Mesh::Cube, cuboid(v3((end + pp) * 0.5, c.z), v3(rod_dir.perp(), 0.0), v3(rod_dir, 0.0), Vec3::Z, Vec3::new(rod_w, (pp - end).length(), 0.12 * b)), FORGED);
                 o.solid(Mesh::Cylinder, cyl_z(v3(pp, c.z), 0.15 * b, 0.17 * b), FORGED);
                 o.solid(Mesh::Cylinder, cyl_z(v3(pp, c.z), 0.1 * b, 0.76 * b), STEEL);
                 o.solid(Mesh::Cylinder, cyl_between(v3(c.axis * (x - 0.23 * b), c.z), v3(c.axis * (x + 0.32 * b), c.z), 0.485 * b), ALUMINIUM);
@@ -680,10 +926,75 @@ impl EngineModel {
                 }
             }
 
-            self.valvetrain(&mut o, c, cyc);
+            o.loose(1.0, Id::new("valvetrain").at(i), |o| self.valvetrain(o, c, cyc));
         }
 
-        // Flywheel and front pulley with marks, so their rotation shows.
+        if !self.radial() {
+            self.flywheel_and_pulley(&mut o, theta);
+        }
+        if let Some(prop) = self.prop {
+            self.propeller(&mut o, prop, spin.prop);
+        }
+
+        // Turbocharger compressor wheels.
+        for (k, col) in self.collectors.iter().enumerate() {
+            if let Some(tb) = col.turbo {
+                let c = tb.centre - Vec3::new(0.0, 0.0, 0.3 * b);
+                o.loose(1.0, Id::new("compressor wheel").at(k), |o| {
+                    for k in 0..7 {
+                        let d = rotate(Vec2::X, spin.turbo + k as f32 * TAU / 7.0);
+                        let twist = Quat::from_axis_angle(v3(d, 0.0), 0.5);
+                        let base = Mat4::from_cols(v3(d, 0.0).extend(0.0), v3(d.perp(), 0.0).extend(0.0), Vec3::Z.extend(0.0), (c + v3(d * 0.25 * b, 0.0)).extend(1.0));
+                        o.solid(Mesh::Cube, base * Mat4::from_quat(twist) * Mat4::from_scale(Vec3::new(0.3 * b, 0.025 * b, 0.22 * b)), ALUMINIUM);
+                    }
+                });
+            }
+        }
+
+        if let Some(t) = blown {
+            self.fireball(&mut o, t);
+        }
+    }
+
+    /// Crank pins, webs and counterweights of an inline, V or boxer engine.
+    fn crank(&self, o: &mut Out, theta: f32) {
+        let b = self.bore;
+        let mut order: Vec<usize> = (0..self.cyls.len()).collect();
+        order.sort_by(|&i, &j| self.cyls[j].z.total_cmp(&self.cyls[i].z));
+        for (k, &i) in order.iter().enumerate() {
+            let c = &self.cyls[i];
+            let pin = self.pin(c, theta);
+            o.solid(Mesh::Cylinder, cyl_z(v3(pin, c.z), 0.2 * b, 0.27 * b), STEEL);
+            for dir in [-1.0f32, 1.0] {
+                let nb = if dir > 0.0 { k.checked_sub(1).map(|j| order[j]) } else { order.get(k + 1).copied() };
+                let near = nb.filter(|&j| (self.cyls[j].z - c.z).abs() < 0.6 * b);
+                match near {
+                    Some(j) if ang_dist(self.cyls[j].pin0, c.pin0) < 5.0 => {}
+                    Some(j) => {
+                        // Connecting web between two pins at different angles; drawn once.
+                        if dir < 0.0 {
+                            let other = &self.cyls[j];
+                            let p2 = self.pin(other, theta);
+                            let along = (p2 - pin).normalize_or(Vec2::X);
+                            let mid = v3((pin + p2) * 0.5, (c.z + other.z) * 0.5);
+                            let gap = ((c.z - other.z).abs() - 0.27 * b).max(0.06 * b);
+                            o.solid(Mesh::Cube, cuboid(mid, v3(along, 0.0), v3(along.perp(), 0.0), Vec3::Z, Vec3::new((p2 - pin).length() + 0.45 * b, 0.5 * b, gap)), FORGED);
+                        }
+                    }
+                    None => {
+                        let d = pin.normalize_or(Vec2::X);
+                        let z = c.z + dir * 0.18 * b;
+                        o.solid(Mesh::Cube, cuboid(v3(d * (self.r - 0.08 * b) * 0.5, z), v3(d, 0.0), v3(d.perp(), 0.0), Vec3::Z, Vec3::new(self.r + 0.52 * b, 0.52 * b, 0.09 * b)), FORGED);
+                        o.solid(Mesh::Cylinder, cyl_z(v3(-d * 0.18 * b, z), 0.5 * b, 0.09 * b), FORGED);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Flywheel and front pulley with marks, so their rotation shows.
+    fn flywheel_and_pulley(&self, o: &mut Out, theta: f32) {
+        let b = self.bore;
         let a = (self.rot * theta).to_radians();
         let fw_r = (1.45 * b).max(0.13);
         let fw_z = self.z_rear - 0.3 * b;
@@ -696,29 +1007,27 @@ impl EngineModel {
         let mark = rotate(Vec2::X, a);
         o.hot(Mesh::Cube, cuboid(v3(mark * 0.78 * fw_r, fw_z + 0.018), v3(mark, 0.0), v3(mark.perp(), 0.0), Vec3::Z, Vec3::new(0.3 * fw_r, 0.03, 0.004)), material(1.0, 0.45, 0.05, 0.0, 0.5), Vec3::new(1.0, 0.45, 0.05) * 0.4);
         let pz = self.z_front + 0.35 * b;
-        o.solid(Mesh::Cylinder, cyl_z(Vec3::new(0.0, 0.0, pz), 0.62 * b, 0.28 * b), RUBBER);
-        o.solid(Mesh::Cylinder, cyl_z(Vec3::new(0.0, 0.0, pz), 0.5 * b, 0.3 * b), FORGED);
-        o.solid(Mesh::Cube, cuboid(v3(mark * 0.42 * b, pz + 0.15 * b), v3(mark, 0.0), v3(mark.perp(), 0.0), Vec3::Z, Vec3::new(0.18 * b, 0.04 * b, 0.01 * b)), material(1.0, 1.0, 1.0, 0.0, 0.5));
+        o.loose(0.8, Id::new("pulley"), |o| {
+            o.solid(Mesh::Cylinder, cyl_z(Vec3::new(0.0, 0.0, pz), 0.62 * b, 0.28 * b), RUBBER);
+            o.solid(Mesh::Cylinder, cyl_z(Vec3::new(0.0, 0.0, pz), 0.5 * b, 0.3 * b), FORGED);
+            o.solid(Mesh::Cube, cuboid(v3(mark * 0.42 * b, pz + 0.15 * b), v3(mark, 0.0), v3(mark.perp(), 0.0), Vec3::Z, Vec3::new(0.18 * b, 0.04 * b, 0.01 * b)), material(1.0, 1.0, 1.0, 0.0, 0.5));
+        });
+    }
 
-        // Turbocharger compressor wheels.
-        for col in &self.collectors {
-            if let Some(tb) = col.turbo {
-                let c = tb.centre - Vec3::new(0.0, 0.0, 0.3 * b);
-                for k in 0..7 {
-                    let d = rotate(Vec2::X, turbo_angle + k as f32 * TAU / 7.0);
-                    let twist = Quat::from_axis_angle(v3(d, 0.0), 0.5);
-                    let base = Mat4::from_cols(v3(d, 0.0).extend(0.0), v3(d.perp(), 0.0).extend(0.0), Vec3::Z.extend(0.0), (c + v3(d * 0.25 * b, 0.0)).extend(1.0));
-                    o.solid(Mesh::Cube, base * Mat4::from_quat(twist) * Mat4::from_scale(Vec3::new(0.3 * b, 0.025 * b, 0.22 * b)), ALUMINIUM);
-                }
-            }
-        }
+    /// Where the engine bursts: the head of the broken cylinder.
+    fn blast_centre(&self) -> Vec3 {
+        let c = &self.cyls[self.broken];
+        v3(c.axis * (self.deck + 0.3 * self.bore), c.z)
+    }
 
-        if let Some(t) = blown {
-            self.fireball(&mut o, t);
-        }
+    fn blast(&self, pose: &Pose) -> Option<Blast> {
+        pose.blown.map(|t| Blast { t, at: self.blast_centre(), reach: 2.6 * self.bore, floor: self.floor })
     }
 
     fn valvetrain(&self, o: &mut Out, c: &Cyl, cyc: f32) {
+        if self.radial() {
+            return self.radial_valvetrain(o, c, cyc);
+        }
         let b = self.bore;
         let deck = self.deck;
         let max_lift = 0.1 * b;
@@ -762,32 +1071,238 @@ impl EngineModel {
         }
     }
 
-    /// The broken cylinder: piston and rod leave through the block, followed by debris.
-    fn debris(&self, o: &mut Out, c: &Cyl, pin: Vec2, pp: Vec2, t: f32) {
+    /// The broken cylinder: piston and rod leave through the block, followed by shrapnel of
+    /// the block and head flying in all directions.
+    fn debris(&self, o: &mut Out, c: &Cyl, end: Vec2, x: f32, rod_w: f32, t: f32) {
         let b = self.bore;
         let floor = self.floor;
         let mut rng = Rng::new(0x5EED_1234);
         let up = v3(c.axis, 0.0);
         let side = v3(c.side, 0.0);
-        let piston_at = v3(c.axis * (self.piston(c, pin) + 0.05 * b), c.z);
-        let fly = |o: &mut Out, rng: &mut Rng, f: Flight| f.draw(o, rng, t, floor);
-        fly(o, &mut rng, Flight { start: piston_at, vel: up * 3.6 + side * 0.6 + Vec3::Z * 0.3, size: 0.3 * b, mesh: Mesh::Cylinder, scale: Vec3::new(0.97 * b, 0.55 * b, 0.97 * b), m: ALUMINIUM, hot: false });
-        let rod_mid = v3((pin + pp) * 0.5, c.z);
-        fly(o, &mut rng, Flight { start: rod_mid, vel: up * 2.6 - side * 0.7 + Vec3::Z * 0.2, size: 0.1 * b, mesh: Mesh::Cube, scale: Vec3::new(0.17 * b, self.l, 0.12 * b), m: FORGED, hot: false });
-        let head = v3(c.axis * (self.deck + 0.3 * b), c.z);
-        for _ in 0..16 {
-            let dir = (up * 2.0 + Vec3::new(rng.bipolar(), rng.bipolar(), rng.bipolar()) * 0.7).normalize_or(up);
-            let speed = 1.5 + 2.8 * rng.uniform();
-            let size = (0.05 + 0.12 * rng.uniform()) * b;
+        let solid = |mesh: Mesh, xf: Mat4, m: Material| Part { mesh, pass: Pass::Opaque, xf, color: m.color.extend(1.0), mat: Vec4::new(m.metal, m.rough, 0.0, 0.0), emit: Vec3::ZERO };
+
+        let pp = c.axis * x;
+        let piston = cyl_between(v3(c.axis * (x - 0.23 * b), c.z), v3(c.axis * (x + 0.32 * b), c.z), 0.485 * b);
+        Flight::new(solid(Mesh::Cylinder, piston, ALUMINIUM), up * 3.6 + side * 0.6 + Vec3::Z * 0.3, false, &mut rng).draw(o, t, floor);
+        let rod_dir = (pp - end).normalize_or(c.axis);
+        let rod = cuboid(v3((end + pp) * 0.5, c.z), v3(rod_dir.perp(), 0.0), v3(rod_dir, 0.0), Vec3::Z, Vec3::new(rod_w, (pp - end).length(), 0.12 * b));
+        Flight::new(solid(Mesh::Cube, rod, FORGED), up * 2.6 - side * 0.9 + Vec3::Z * 0.2, false, &mut rng).draw(o, t, floor);
+        let wrist_pin = cyl_z(v3(pp, c.z), 0.1 * b, 0.76 * b);
+        Flight::new(solid(Mesh::Cylinder, wrist_pin, STEEL), up * 2.0 + side * 1.4 - Vec3::Z * 0.8, false, &mut rng).draw(o, t, floor);
+
+        let head = self.blast_centre();
+        for k in 0..40 {
+            // Most shrapnel bursts out of the top, the rest through the sides of the block.
+            let bias = if k % 3 == 0 { 0.4 } else { 1.6 };
+            let dir = (up * bias + Vec3::new(rng.bipolar(), rng.bipolar(), rng.bipolar())).normalize_or(up);
+            let speed = 1.5 + 3.5 * rng.uniform();
+            let size = (0.04 + 0.14 * rng.uniform()) * b;
             let scale = Vec3::new(size * (1.0 + rng.uniform()), size, size * (0.6 + rng.uniform()));
-            fly(o, &mut rng, Flight { start: head, vel: dir * speed, size: size * 0.5, mesh: Mesh::Cube, scale, m: IRON, hot: true });
+            let start = head + dir * 0.3 * b;
+            let shard = Mat4::from_scale_rotation_translation(scale, Quat::IDENTITY, start);
+            Flight::new(solid(Mesh::Cube, shard, if k % 4 == 0 { ALUMINIUM } else { IRON }), dir * speed, true, &mut rng).draw(o, t, floor);
+        }
+    }
+
+    /// Radial engine: crankcase with nose and accessory cases, finned cylinders, intake pipes
+    /// from the diffuser behind them, exhaust collector ring in front, and the test stand.
+    fn radial_static(&self, o: &mut Out, pose: &Pose, charred: f32) {
+        let b = self.bore;
+        let deck = self.deck;
+        let bottom = self.l - self.r - 0.3 * b;
+        let case_r = self.case_r();
+        let block_tint = Vec3::new(0.55, 0.68, 0.9) * charred;
+        let fin_tint = Vec3::new(0.7, 0.74, 0.8) * charred;
+        let intake_tint = Vec3::new(0.35, 0.4, 0.5) * charred;
+        let on_z = |z: f32| Vec3::new(0.0, 0.0, z);
+
+        // Crankcase, nose case, intake diffuser and accessory case.
+        o.ghost(Mesh::Cylinder, cyl_z(Vec3::ZERO, case_r, 1.1 * b), block_tint, 0.07);
+        o.ghost(Mesh::Cylinder, cyl_between(on_z(0.55 * b), on_z(0.95 * b), 0.7 * case_r), self.accent * charred, 0.3);
+        o.ghost(Mesh::Cylinder, cyl_between(on_z(0.95 * b), on_z(self.z_front), 0.45 * case_r), self.accent * charred, 0.3);
+        o.ghost(Mesh::Cylinder, cyl_between(on_z(-0.55 * b), on_z(-1.15 * b), 0.92 * case_r), intake_tint, 0.12);
+        o.ghost(Mesh::Cylinder, cyl_between(on_z(-1.15 * b), on_z(-1.7 * b), 0.6 * case_r), block_tint, 0.08);
+
+        let t = ((pose.heat - 0.35) / 0.65).clamp(0.0, 1.0);
+        let glow = Vec3::new(1.0, 0.12 + 0.15 * t, 0.02 + 0.02 * t) * (t * t * 0.9);
+        let iron = Material { color: IRON.color * charred, ..IRON };
+        let ring_r = deck + 0.35 * b;
+        let ring_z = 1.05 * b;
+        for (i, c) in self.cyls.iter().enumerate() {
+            let at = |d: f32, dz: f32| v3(c.axis * d, c.z + dz);
+            let out = |d: f32, s: f32| v3(c.axis * d + c.side * s, c.z);
+            // Barrel with cooling fins, and the head with its own fins.
+            o.ghost(Mesh::Cylinder, cyl_between(at(bottom, 0.0), at(deck, 0.0), 0.53 * b), block_tint, 0.04);
+            o.loose(0.7, Id::new("barrel fins").at(i), |o| {
+                let fin_from = case_r + 0.05 * b;
+                for k in 0..8 {
+                    let d = fin_from + (deck - fin_from) * (k as f32 + 0.5) / 8.0;
+                    o.ghost(Mesh::Cylinder, cyl_between(at(d - 0.012 * b, 0.0), at(d + 0.012 * b, 0.0), 0.74 * b), fin_tint, 0.1);
+                }
+            });
+            o.loose(0.5, Id::new("head").at(i), |o| {
+                o.ghost(Mesh::Cylinder, cyl_between(at(deck, 0.0), at(deck + 0.7 * b, 0.0), 0.62 * b), block_tint, 0.07);
+            });
+            o.loose(0.7, Id::new("head fins").at(i), |o| {
+                for k in 0..4 {
+                    let d = deck + (0.12 + 0.15 * k as f32) * b;
+                    o.ghost(Mesh::Cylinder, cyl_between(at(d - 0.015 * b, 0.0), at(d + 0.015 * b, 0.0), 0.82 * b), fin_tint, 0.1);
+                }
+            });
+            o.loose(1.0, Id::new("head fittings").at(i), |o| {
+                // Rocker boxes, reaching forward to the pushrods.
+                for (dz, s) in [(-0.25 * b, -0.2 * b), (0.25 * b, 0.2 * b)] {
+                    let centre = v3(c.axis * (deck + 0.68 * b) + c.side * (0.5 * s), c.z + (0.85 * b + dz) * 0.5);
+                    let size = Vec3::new(0.4 * b, 0.25 * b, (0.85 * b - dz).abs() + 0.25 * b);
+                    o.ghost(Mesh::Cube, cuboid(centre, v3(c.side, 0.0), v3(c.axis, 0.0), Vec3::Z, size), self.accent * charred, 0.35);
+                }
+                // Two spark plugs per cylinder, one on each side of the head.
+                for sx in [-1.0f32, 1.0] {
+                    o.solid(Mesh::Cylinder, cyl_between(out(deck + 0.25 * b, sx * 0.45 * b), out(deck + 0.4 * b, sx * b), 0.06 * b), CERAMIC);
+                }
+                // Intake pipe from the diffuser behind the crankcase into the back of the head.
+                o.ghost(Mesh::Cylinder, cyl_between(at(deck + 0.35 * b, -0.55 * b), at(deck + 0.2 * b, -0.85 * b), 0.13 * b), intake_tint, 0.12);
+                o.ghost(Mesh::Cylinder, cyl_between(at(deck + 0.2 * b, -0.85 * b), at(0.85 * case_r, -0.85 * b), 0.13 * b), intake_tint, 0.12);
+                // Exhaust stub from the front of the head into the collector ring.
+                o.hot(Mesh::Cylinder, cyl_between(at(deck + 0.35 * b, 0.55 * b), at(ring_r, ring_z), 0.15 * b), iron, glow);
+            });
+        }
+
+        // Collector ring in front of the cylinders, with its outlet at the bottom.
+        let segs = 4 * self.cyls.len();
+        let ring = |k: usize| {
+            let a = k as f32 * TAU / segs as f32;
+            Vec3::new(a.cos() * ring_r, a.sin() * ring_r, ring_z)
+        };
+        o.loose(0.8, Id::new("collector ring"), |o| {
+            for k in 0..segs {
+                o.hot(Mesh::Cylinder, cyl_between(ring(k), ring(k + 1), 0.17 * b), iron, glow);
+                o.hot(Mesh::Sphere, Mat4::from_scale_rotation_translation(Vec3::splat(0.34 * b), Quat::IDENTITY, ring(k)), iron, glow);
+            }
+        });
+        o.loose(0.4, Id::new("tailpipe"), |o| self.tailpipe(o, Vec3::new(0.0, -ring_r, ring_z), iron, glow * 0.7));
+    }
+
+    /// Radius of the mounting plate behind the engine, and where it sits.
+    fn mount(&self) -> (f32, f32) {
+        let b = self.bore;
+        if self.radial() { (0.75 * self.case_r(), self.z_rear) } else { (self.r + 0.6 * b, self.z_rear - 0.6 * b) }
+    }
+
+    /// Test stand for an engine turning a propeller: a mounting plate behind the engine and
+    /// two A-frames down to skids below the propeller tips.
+    fn test_stand(&self, o: &mut Out, prop: Prop) {
+        let b = self.bore;
+        let (mount_r, zm) = self.mount();
+        o.solid(Mesh::Cylinder, cyl_z(Vec3::new(0.0, 0.0, zm + 0.05 * b), mount_r, 0.1 * b), STAND);
+        let foot_y = -(prop.radius + 0.06);
+        let (front, rear) = (zm + 0.1, zm - 0.4);
+        for sx in [-1.0f32, 1.0] {
+            let top = Vec3::new(sx * 0.45 * mount_r, -0.65 * mount_r, zm);
+            let x = sx * 0.42;
+            for z in [front, rear] {
+                o.solid(Mesh::Cylinder, cyl_between(top, Vec3::new(x, foot_y + 0.025, z), 0.02), STAND);
+            }
+            o.solid(Mesh::Cube, cyl_between(Vec3::new(x, foot_y + 0.025, front + 0.05), Vec3::new(x, foot_y + 0.025, rear - 0.05), 0.025), STAND);
+        }
+        for z in [front, rear] {
+            o.solid(Mesh::Cube, cyl_between(Vec3::new(-0.42, foot_y + 0.025, z), Vec3::new(0.42, foot_y + 0.025, z), 0.02), STAND);
+        }
+    }
+
+    /// Radial engine: single-throw crank, master rod hub with the knuckle pins of the
+    /// articulated rods, and the cam ring.
+    fn radial_crank(&self, o: &mut Out, theta: f32) {
+        let b = self.bore;
+        let pin = self.pin(&self.cyls[0], theta);
+        let d = pin.normalize_or(Vec2::X);
+        o.solid(Mesh::Cylinder, cyl_z(v3(pin, 0.0), 0.2 * b, 0.62 * b), STEEL);
+        for z in [-0.36 * b, 0.36 * b] {
+            o.solid(Mesh::Cube, cuboid(v3(d * (self.r - 0.08 * b) * 0.5, z), v3(d, 0.0), v3(d.perp(), 0.0), Vec3::Z, Vec3::new(self.r + 0.52 * b, 0.52 * b, 0.1 * b)), FORGED);
+            o.solid(Mesh::Cylinder, cyl_z(v3(-d * 0.25 * b, z), 0.6 * b, 0.1 * b), FORGED);
+        }
+        o.solid(Mesh::Cylinder, cyl_z(v3(pin, 0.0), self.knuckle_r + 0.14 * b, 0.24 * b), FORGED);
+        for c in self.cyls.iter().filter(|c| c.link) {
+            o.solid(Mesh::Cylinder, cyl_z(v3(self.knuckle(c, theta), 0.0), 0.07 * b, 0.3 * b), STEEL);
+        }
+
+        // Cam ring at the front of the crankcase: (n + 1) / 2 lobes per track, turning
+        // against the crank at 1 / (n + 1) of its speed.
+        let lobes = (self.cyls.len() + 1) / 2;
+        let ring_a = (-self.rot * theta / (2 * lobes) as f32).to_radians();
+        let (ring_r, zc) = (0.55 * self.case_r(), 0.48 * b);
+        o.solid(Mesh::Cylinder, cyl_z(Vec3::new(0.0, 0.0, zc), ring_r, 0.06 * b), STEEL);
+        for k in 0..lobes {
+            let dir = rotate(Vec2::X, ring_a + k as f32 * TAU / lobes as f32);
+            o.solid(Mesh::Cube, cuboid(v3(dir * ring_r, zc), v3(dir, 0.0), v3(dir.perp(), 0.0), Vec3::Z, Vec3::new(0.12 * b, 0.2 * b, 0.06 * b)), STEEL);
+        }
+    }
+
+    /// Radial engine: intake valve at the back of the head, exhaust valve at the front, both
+    /// worked by pushrods from the cam ring in front of the crankcase.
+    fn radial_valvetrain(&self, o: &mut Out, c: &Cyl, cyc: f32) {
+        let b = self.bore;
+        let deck = self.deck;
+        let case_r = self.case_r();
+        for (intake, dz, s) in [(true, -0.25 * b, -0.2 * b), (false, 0.25 * b, 0.2 * b)] {
+            let open = if intake { INTAKE_OPENS } else { EXHAUST_OPENS };
+            let h = lift(cyc, open) * 0.1 * b;
+            let z = c.z + dz;
+            let at = |d: f32| v3(c.axis * d, z);
+            let (m, rv) = if intake { (STEEL, 0.23 * b) } else { (EXHAUST_VALVE, 0.19 * b) };
+            o.solid(Mesh::Cylinder, cyl_between(at(deck - h), at(deck - h + 0.04 * b), rv), m);
+            o.solid(Mesh::Cylinder, cyl_between(at(deck - h + 0.04 * b), at(deck + 0.62 * b - h), 0.025 * b), m);
+            o.solid(Mesh::Cylinder, cyl_between(at(deck + 0.36 * b), at(deck + 0.56 * b - h), 0.07 * b), SPRING);
+            let low = v3(c.axis * (0.8 * case_r + h) + c.side * s, c.z + 0.5 * b);
+            let top = v3(c.axis * (deck + 0.6 * b + h) + c.side * s, c.z + 0.85 * b);
+            o.solid(Mesh::Cylinder, cyl_between(low, top, 0.025 * b), STEEL);
+            o.solid(Mesh::Cube, cyl_between(top, at(deck + 0.65 * b - h), 0.035 * b), FORGED);
+        }
+    }
+
+    /// Wooden propeller with painted tips and a spinner, at `angle` (radians). Each blade can
+    /// break off whole.
+    fn propeller(&self, o: &mut Out, prop: Prop, angle: f32) {
+        let b = self.bore;
+        let zp = self.prop_z();
+        let a = self.rot * angle;
+        o.solid(Mesh::Cylinder, cyl_between(Vec3::new(0.0, 0.0, self.z_front), Vec3::new(0.0, 0.0, zp), 0.2 * b), STEEL);
+        o.solid(Mesh::Cylinder, cyl_z(Vec3::new(0.0, 0.0, zp), 0.45 * b, 0.4 * b), FORGED);
+        let spinner = Material { color: self.accent * 2.0, ..ALUMINIUM };
+        o.solid(Mesh::Sphere, Mat4::from_scale_rotation_translation(Vec3::new(0.85 * b, 0.85 * b, 1.5 * b), Quat::IDENTITY, Vec3::new(0.0, 0.0, zp + 0.2 * b)), spinner);
+        let root = 0.35 * b;
+        let (r_tip, paint) = (prop.radius, 0.06);
+        const SECTIONS: usize = 12;
+        for k in 0..prop.blades {
+            let d = rotate(Vec2::Y, a + k as f32 * TAU / prop.blades as f32);
+            let along = v3(d, 0.0);
+            // Direction the blade moves in.
+            let travel = v3(d.perp(), 0.0) * self.rot;
+            let bounds = cuboid(along * (root + r_tip) * 0.5 + Vec3::new(0.0, 0.0, zp), along, travel, Vec3::Z, Vec3::new(r_tip - root, 0.13, 0.08));
+            o.loose_whole(0.8, Id::new("propeller blade").at(k), bounds, |o| {
+                for i in 0..=SECTIONS {
+                    let (r0, r1, m) = if i < SECTIONS {
+                        let step = (r_tip - paint - root) / SECTIONS as f32;
+                        (root + step * i as f32, root + step * (i + 1) as f32, WOOD)
+                    } else {
+                        (r_tip - paint, r_tip, TIP_PAINT)
+                    };
+                    let f = ((r0 + r1) * 0.5 - root) / (r_tip - root);
+                    // Wide in the middle, twisted flatter towards the tip.
+                    let chord = 0.05 + 0.08 * (std::f32::consts::PI * f.powf(0.7)).sin().max(0.3);
+                    let pitch = (42.0 - 28.0 * f).to_radians();
+                    let chord_dir = travel * pitch.cos() - Vec3::Z * pitch.sin();
+                    let thick = along.cross(chord_dir);
+                    let size = Vec3::new(r1 - r0 + 0.002, chord, 0.032 - 0.02 * f);
+                    o.solid(Mesh::Cube, cuboid(along * (r0 + r1) * 0.5 + Vec3::new(0.0, 0.0, zp), along, chord_dir, thick, size), m);
+                }
+            });
         }
     }
 
     fn fireball(&self, o: &mut Out, t: f32) {
         let b = self.bore;
-        let c = &self.cyls[self.broken];
-        let at = v3(c.axis * (self.deck + 0.3 * b), c.z);
+        let at = self.blast_centre();
         let grow = 1.0 - (-t * 7.0).exp();
         o.glow(Mesh::Sphere, Mat4::from_scale_rotation_translation(Vec3::splat((0.5 + 3.2 * grow) * b), Quat::IDENTITY, at), Vec3::new(1.0, 0.45, 0.12), 3.0 * (-t * 3.0).exp());
         o.glow(Mesh::Sphere, Mat4::from_scale_rotation_translation(Vec3::splat((0.4 + 1.5 * grow) * b), Quat::IDENTITY, at), Vec3::new(1.0, 0.9, 0.7), 8.0 * (-t * 12.0).exp());
@@ -814,20 +1329,27 @@ mod tests {
             let m = EngineModel::new(&spec);
             assert!(m.radius > 0.1 && m.radius < 1.5, "{}: radius {}", spec.name, m.radius);
             for c in &m.cyls {
-                // Top dead centre at ignition: the piston reaches r + l.
+                // Top dead centre at ignition: the piston reaches r + l. Articulated rods on a
+                // radial's master rod come close; their stroke differs a little.
+                let tol = if c.link { 0.07 * m.r } else { 1e-3 * m.r };
                 let tdc = c.fire - EXHAUST_OPENS;
-                let x = m.piston(c, m.pin(c, tdc));
-                assert!((x - (m.r + m.l)).abs() < 1e-4, "{}: tdc {x}", spec.name);
+                let x = m.rod(c, tdc).1;
+                assert!((x - (m.r + m.l)).abs() < tol, "{}: tdc {x}", spec.name);
                 assert!(m.cycle(c, tdc) < 1e-3 || m.cycle(c, tdc) > 719.99);
                 // Bottom dead centre half a turn later.
-                let x = m.piston(c, m.pin(c, tdc + 180.0));
-                assert!((x - (m.l - m.r)).abs() < 1e-3, "{}: bdc {x}", spec.name);
+                let x = m.rod(c, tdc + 180.0).1;
+                assert!((x - (m.l - m.r)).abs() < tol, "{}: bdc {x}", spec.name);
+                // No piston ever leaves its bore or hits the head.
+                for k in 0..36 {
+                    let x = m.rod(c, k as f32 * 10.0).1;
+                    assert!(x > m.l - m.r - tol && x < m.r + m.l + tol, "{}: piston at {x}", spec.name);
+                }
             }
             let mut parts = Vec::new();
             let pose = Pose { firing: true, turning: true, load: 1.0, heat: 1.0, ..Pose::default() };
             m.static_parts(&pose, &mut parts);
             for k in 0..72 {
-                m.moving_parts(&pose, k as f32 * 10.0, 0.0, &mut parts);
+                m.moving_parts(&pose, Spin { crank: k as f32 * 10.0, ..Spin::default() }, &mut parts);
             }
             assert!(parts.iter().all(|p| p.xf.is_finite()), "{}", spec.name);
         }

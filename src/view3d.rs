@@ -1,7 +1,7 @@
 //! The engine view: follows the simulation, holds the camera and turns both into frames.
 
 use crate::engines::EngineSpec;
-use crate::model3d::{EngineModel, Pose};
+use crate::model3d::{EngineModel, Pose, Spin};
 use crate::render3d::{Camera, Ground, Renderer};
 use crate::shared::{EngineState, Shared};
 use glam::Vec3;
@@ -29,6 +29,11 @@ pub struct View3d {
     last: Instant,
     heat: f32,
     turbo: f32,
+    /// Propeller angle in radians: it turns with the load's output shaft.
+    prop: f32,
+    /// Camera offset while an overrevving engine is about to let go.
+    shake: Vec3,
+    shake_phase: f32,
 }
 
 fn srgb_to_linear(c: u8) -> f32 {
@@ -52,6 +57,9 @@ impl View3d {
             last: now,
             heat: 0.0,
             turbo: 0.0,
+            prop: 0.0,
+            shake: Vec3::ZERO,
+            shake_phase: 0.0,
         }
     }
 
@@ -114,6 +122,14 @@ impl View3d {
         let boost = shared.boost.load();
         let turbo_speed = (boost * 40.0 + if running { 1.5 } else { 0.0 }) * TAU * scale;
         self.turbo = (self.turbo + turbo_speed * dt).rem_euclid(TAU * 7.0);
+        let prop_speed = shared.out_speed.load() * scale;
+        self.prop = (self.prop + prop_speed * dt).rem_euclid(TAU);
+
+        // The engine trembles harder the closer it gets to failing.
+        let strain = shared.strain.load().clamp(0.0, 1.0);
+        self.shake_phase = (self.shake_phase + dt) % 100.0;
+        let p = self.shake_phase;
+        self.shake = Vec3::new((p * 83.0).sin(), (p * 127.0).sin(), (p * 101.0).sin()) * (0.012 * self.model.radius * strain * strain);
 
         let blown_time = shared.blown_time.load();
         let pose = Pose {
@@ -125,20 +141,27 @@ impl View3d {
         };
 
         // Sub-frames spread over the open shutter.
-        let motion = Motion { theta: self.theta, sweep: speed * dt * SHUTTER, turbo: self.turbo, turbo_sweep: turbo_speed * dt * SHUTTER };
+        let motion = Motion {
+            at: Spin { crank: self.theta, turbo: self.turbo, prop: self.prop },
+            sweep: Spin { crank: speed * dt * SHUTTER, turbo: turbo_speed * dt * SHUTTER, prop: prop_speed * dt * SHUTTER },
+        };
         self.draw(&pose, &motion, w, h, bg, hud)
     }
 
-    /// Renders the engine in `pose`, blurred over the crank sweep in `motion`.
+    /// Renders the engine in `pose`, blurred over the sweep in `motion`.
     pub fn draw(&mut self, pose: &Pose, motion: &Motion, w: u32, h: u32, bg: [u8; 3], hud: f32) -> wgpu::Texture {
-        let subs = ((motion.sweep / 6.0).ceil() as usize).clamp(4, 16);
+        // Enough sub-frames for the crank (a step of 6° at most), and finer ones for a
+        // propeller, whose long blades would otherwise show as a fan instead of a disc.
+        let for_crank = ((motion.sweep.crank / 6.0).ceil() as usize).min(16);
+        let for_prop = if self.model.has_propeller() { ((motion.sweep.prop.to_degrees() / 4.0).ceil() as usize).min(40) } else { 0 };
+        let subs = for_crank.max(for_prop).max(4);
         let mut fixed = Vec::new();
         self.model.static_parts(pose, &mut fixed);
         let moving: Vec<_> = (0..subs)
             .map(|k| {
                 let back = 1.0 - (k as f32 + 0.5) / subs as f32;
                 let mut parts = Vec::new();
-                self.model.moving_parts(pose, motion.theta - motion.sweep * back, motion.turbo - motion.turbo_sweep * back, &mut parts);
+                self.model.moving_parts(pose, motion.at.back(motion.sweep, back), &mut parts);
                 parts
             })
             .collect();
@@ -146,21 +169,19 @@ impl View3d {
         let m = &self.model;
         let dist = m.radius * 3.6 * self.zoom;
         let dir = Vec3::new(self.pitch.cos() * self.yaw.sin(), self.pitch.sin(), self.pitch.cos() * self.yaw.cos());
-        let cam = Camera { eye: m.center + dir * dist, target: m.center, fov_y: 30f32.to_radians(), shift_y: hud * 0.4 };
+        let target = m.center + self.shake;
+        let cam = Camera { eye: target + dir * dist, target, fov_y: 30f32.to_radians(), shift_y: hud * 0.4 };
         let ground = Ground { center: Vec3::new(m.center.x, m.floor, m.center.z), shadow: m.footprint, fade: m.radius * 2.5 };
         let bg = Vec3::new(srgb_to_linear(bg[0]), srgb_to_linear(bg[1]), srgb_to_linear(bg[2]));
         self.renderer.render(w, h, bg, &cam, &ground, &fixed, &moving)
     }
 }
 
-/// Crank and turbo position at the end of a frame and how far they moved while the shutter was open.
+/// Where everything that turns stands at the end of a frame, and how far it turned while the
+/// shutter was open.
 pub struct Motion {
-    /// Crank angle in degrees.
-    pub theta: f32,
-    pub sweep: f32,
-    /// Turbo wheel angle in radians.
-    pub turbo: f32,
-    pub turbo_sweep: f32,
+    pub at: Spin,
+    pub sweep: Spin,
 }
 
 #[cfg(test)]
@@ -223,20 +244,27 @@ mod snapshots {
         let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
         let specs = engines::all();
         let idle = Pose { firing: true, turning: true, load: 0.2, heat: 0.15, blown: None };
-        let still = |theta| Motion { theta, sweep: 0.0, turbo: 0.0, turbo_sweep: 0.0 };
+        let still = |crank| Motion { at: Spin { crank, ..Spin::default() }, sweep: Spin::default() };
         let shots = [
             Shot { name: "r3", engine: 0, pose: idle, motion: still(100.0), yaw: YAW, pitch: PITCH, zoom: 1.0 },
             Shot { name: "r4_intake", engine: 1, pose: idle, motion: still(300.0), yaw: -0.8, pitch: 0.35, zoom: 1.0 },
             Shot { name: "diesel", engine: 2, pose: idle, motion: still(200.0), yaw: YAW, pitch: PITCH, zoom: 1.0 },
             Shot { name: "boxer", engine: 3, pose: idle, motion: still(40.0), yaw: 0.3, pitch: 0.35, zoom: 1.0 },
-            Shot { name: "r6_hot", engine: 4, pose: Pose { load: 1.0, heat: 1.0, ..idle }, motion: Motion { theta: 0.0, sweep: 420.0, turbo: 0.0, turbo_sweep: 3.0 }, yaw: 1.9, pitch: 0.3, zoom: 1.0 },
+            Shot { name: "r6_hot", engine: 4, pose: Pose { load: 1.0, heat: 1.0, ..idle }, motion: Motion { at: Spin::default(), sweep: Spin { crank: 420.0, turbo: 3.0, prop: 0.0 } }, yaw: 1.9, pitch: 0.3, zoom: 1.0 },
             Shot { name: "v8_cross", engine: 5, pose: idle, motion: still(10.0), yaw: YAW, pitch: PITCH, zoom: 1.0 },
             Shot { name: "v8_flat_fire", engine: 6, pose: Pose { load: 1.0, heat: 0.4, ..idle }, motion: still(50.0), yaw: 0.25, pitch: 0.75, zoom: 0.7 },
             Shot { name: "v10", engine: 7, pose: idle, motion: still(300.0), yaw: YAW, pitch: PITCH, zoom: 1.0 },
             Shot { name: "v12", engine: 8, pose: idle, motion: still(500.0), yaw: YAW, pitch: PITCH, zoom: 1.0 },
             Shot { name: "v8_below", engine: 5, pose: idle, motion: still(10.0), yaw: YAW, pitch: -0.2, zoom: 1.0 },
+            Shot { name: "radial", engine: 9, pose: idle, motion: still(60.0), yaw: YAW, pitch: PITCH, zoom: 1.0 },
+            Shot { name: "radial_front", engine: 9, pose: Pose { load: 1.0, heat: 0.9, ..idle }, motion: still(200.0), yaw: 0.25, pitch: 0.15, zoom: 0.75 },
+            Shot { name: "radial_spin", engine: 9, pose: Pose { load: 1.0, heat: 0.6, ..idle }, motion: Motion { at: Spin::default(), sweep: Spin { crank: 150.0, turbo: 0.0, prop: 150f32.to_radians() } }, yaw: 1.2, pitch: 0.3, zoom: 1.0 },
+            Shot { name: "radial_boom_0.3", engine: 9, pose: Pose { blown: Some(0.3), heat: 0.8, ..idle }, motion: still(60.0), yaw: YAW, pitch: PITCH, zoom: 1.2 },
+            Shot { name: "radial_boom_6", engine: 9, pose: Pose { blown: Some(6.0), heat: 0.3, firing: false, turning: false, ..idle }, motion: still(60.0), yaw: YAW, pitch: PITCH, zoom: 1.2 },
             Shot { name: "boom_0.15", engine: 5, pose: Pose { blown: Some(0.15), heat: 0.8, ..idle }, motion: still(10.0), yaw: YAW, pitch: PITCH, zoom: 1.3 },
             Shot { name: "boom_0.6", engine: 5, pose: Pose { blown: Some(0.6), heat: 0.8, ..idle }, motion: still(10.0), yaw: YAW, pitch: PITCH, zoom: 1.6 },
+            Shot { name: "boom_1.5", engine: 5, pose: Pose { blown: Some(1.5), heat: 0.6, firing: false, turning: false, ..idle }, motion: still(10.0), yaw: YAW, pitch: PITCH, zoom: 1.6 },
+            Shot { name: "boom_r6_6", engine: 4, pose: Pose { blown: Some(6.0), heat: 0.3, firing: false, turning: false, ..idle }, motion: still(10.0), yaw: 1.9, pitch: 0.5, zoom: 1.6 },
             Shot { name: "boom_6", engine: 5, pose: Pose { blown: Some(6.0), heat: 0.3, firing: false, turning: false, ..idle }, motion: still(10.0), yaw: YAW, pitch: PITCH, zoom: 1.6 },
         ];
         for s in shots.iter().filter(|s| only.as_deref().is_none_or(|o| s.name.starts_with(o))) {

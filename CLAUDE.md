@@ -26,7 +26,9 @@ Two threads share state only through atomics in `src/shared.rs` (`Shared`, with 
 
 ### Engines
 
-`src/engines.rs` holds the nine presets as data: torque curve, firing order, `pipe_of` (which exhaust pipe each cylinder feeds), sound parameters, car and `Geometry` (arrangement, banks, bore/stroke, valvetrain). `pipe_of` drives both the stereo exhaust in the synth and the exhaust collectors/turbos in the 3D model, so a new preset needs all of these fields to be consistent.
+`src/engines.rs` holds the ten presets as data: torque curve, firing order, `pipe_of` (which exhaust pipe each cylinder feeds), sound parameters, `Gearbox`, `load` and `Geometry` (arrangement, banks, bore/stroke, valvetrain). `pipe_of` drives both the stereo exhaust in the synth and the exhaust collectors/turbos in the 3D model, so a new preset needs all of these fields to be consistent.
+
+`src/load.rs` defines what the gearbox drives as the `Load` trait: inertia, drag torque and grip at the output shaft, the speed at which the surroundings pass by (wind and road noise), and the second gauge (`GaugeSpec`, `reading`). `Car` and `Propeller` implement it. The sim only integrates the output shaft speed (`State::w_out`, published as `Shared::out_speed`) and asks the preset's load for everything else, so a new kind of load is one more `impl Load` and nothing else changes. `Load::propeller` tells the 3D view to draw a propeller (on the output shaft) and a test stand.
 
 ### Sound
 
@@ -49,13 +51,15 @@ Keep these rules when adding sounds or physics.
 - If wgpu is unavailable, `has-3d` stays false and a placeholder shows.
 
 Modules:
-- `src/model3d.rs`: pure CPU. `EngineModel` turns a preset into `Part`s for a crank angle: instanced cube/cylinder/sphere with a transform and a material, in one of three passes (opaque, see-through "ghost", additive glow). This is where kinematics, valve timing, crank-pin layout and the explosion debris live.
+- `src/model3d.rs`: pure CPU. `EngineModel` turns a preset into `Part`s for a crank angle: instanced cube/cylinder/sphere with a transform and a material, in one of three passes (opaque, see-through "ghost", additive glow). This is where kinematics, valve timing, crank-pin layout and the explosion debris live. `moving_parts` takes a `Spin` (crank, turbo and propeller angles).
+  - Parts the explosion may tear off are drawn inside `o.loose(chance, Id::new("name").at(i), |o| ...)`: each part in it flies on its own (chance falls off with distance from the broken cylinder), and its fate depends only on the `Id` and its place within that closure, so the closure must draw the same parts in the same order every frame. `o.loose_whole` keeps everything it draws together as one piece (a propeller blade).
+  - Radial engines (`Arrangement::Radial`) place each cylinder where the single crank pin is when it fires, so any odd firing order like 1-3-5-7-2-4-6 lines up. Cylinder 1 carries the master rod; the others ride on knuckle pins of its hub (`EngineModel::rod`), so their pistons reach TDC/BDC a few percent short of `r + l`/`l - r`. They have their own drawing functions (`radial_static`, `radial_crank`, `radial_valvetrain`). With a propeller, `View3d::draw` uses up to 40 motion-blur sub-frames so the blades blur into a disc.
   - **Sync rule:** the four-stroke cycle is offset by `EXHAUST_OPENS` so that the exhaust valve opens exactly when the synth emits that cylinder's pulse.
 - `src/render3d.rs` + `scene.wgsl`/`post.wgsl`:
   - The scene renders into an Rgba16Float target, once per motion-blur sub-frame with sub-pixel jitter.
   - The sub-frames are averaged into an accumulation target.
   - A final pass encodes sRGB by hand into an Rgba8Unorm texture, double-buffered, because Slint only imports Rgba8 textures.
-- `src/view3d.rs`: smooths the crank angle (published once per audio buffer) into a per-frame angle, integrates header heat and turbo wheel angle, holds the orbit camera and picks the sub-frame count from how far the crank turns during the shutter.
+- `src/view3d.rs`: smooths the crank angle (published once per audio buffer) into a per-frame angle, integrates header heat, turbo wheel and propeller angles, holds the orbit camera and picks the sub-frame count from how far the crank and the propeller turn during the shutter.
 
 glam 0.34 has no `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::view::look_at_mat4` and `glam::camera::rh::proj::directx::perspective` (wgpu clip space).
 
