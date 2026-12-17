@@ -430,10 +430,20 @@ impl EngineModel {
         let l = 3.3 * r;
         let n = spec.cylinders();
         let radial = g.arrangement == Arrangement::Radial;
-        let pitch = if radial { 0.0 } else { 1.17 * b };
+        let x_engine = matches!(g.arrangement, Arrangement::X(_));
+        // An X engine's four rods per crank pin need a longer pin, so its cylinders sit further
+        // apart.
+        let pitch = if radial {
+            0.0
+        } else if x_engine {
+            1.45 * b
+        } else {
+            1.17 * b
+        };
         let stagger = match g.arrangement {
             Arrangement::Inline | Arrangement::Radial => 0.0,
             Arrangement::V(_) => 0.3 * b,
+            Arrangement::X(_) => 0.23 * b,
             Arrangement::Boxer => 0.5 * b,
         };
 
@@ -453,20 +463,25 @@ impl EngineModel {
 
         // Real cranks turn clockwise seen from the front.
         let rot = -1.0;
-        let bank_angles = |swap: bool| -> [f32; 2] {
-            let a = match g.arrangement {
-                Arrangement::Inline | Arrangement::Radial => [90.0, 90.0],
-                Arrangement::V(v) => [90.0 + v * 0.5, 90.0 - v * 0.5],
-                Arrangement::Boxer => [180.0, 0.0],
+        let bank_angles = |swap: bool| -> Vec<f32> {
+            let mut a = match g.arrangement {
+                Arrangement::Inline | Arrangement::Radial => vec![90.0, 90.0],
+                Arrangement::V(v) => vec![90.0 + v * 0.5, 90.0 - v * 0.5],
+                Arrangement::Boxer => vec![180.0, 0.0],
+                // Upper left, upper right, lower left, lower right.
+                Arrangement::X(v) => vec![90.0 + v * 0.5, 90.0 - v * 0.5, 270.0 - v * 0.5, 270.0 + v * 0.5],
             };
-            if swap { [a[1], a[0]] } else { a }
+            if swap {
+                a.swap(0, 1);
+            }
+            a
         };
         // Direction of each cylinder, degrees. A radial's cylinders sit where the single crank
         // pin is when each of them fires, cylinder 1 at the top.
-        let cyl_angle = |angles: [f32; 2], i: usize| -> f32 {
+        let cyl_angle = |angles: &[f32], i: usize| -> f32 {
             if radial { 90.0 + rot * spec.firing_angle(i) } else { angles[g.bank[i]] }
         };
-        let pin_of = |angles: [f32; 2], i: usize| -> f32 {
+        let pin_of = |angles: &[f32], i: usize| -> f32 {
             let tdc = spec.firing_angle(i) - EXHAUST_OPENS;
             (cyl_angle(angles, i) - rot * tdc).rem_euclid(360.0)
         };
@@ -475,24 +490,26 @@ impl EngineModel {
             let a = bank_angles(swap);
             let b0: Vec<usize> = (0..n).filter(|&i| g.bank[i] == 0).collect();
             let b1: Vec<usize> = (0..n).filter(|&i| g.bank[i] == 1).collect();
-            b0.iter().zip(&b1).map(|(&i, &j)| ang_dist(pin_of(a, i), pin_of(a, j))).sum()
+            b0.iter().zip(&b1).map(|(&i, &j)| ang_dist(pin_of(&a, i), pin_of(&a, j))).sum()
         };
         let swap = matches!(g.arrangement, Arrangement::V(_)) && mismatch(true) < mismatch(false);
         let angles = bank_angles(swap);
 
         let cyls: Vec<Cyl> = (0..n)
             .map(|i| {
-                let a = cyl_angle(angles, i).to_radians();
+                let a = cyl_angle(&angles, i).to_radians();
                 let axis = Vec2::new(a.cos(), a.sin());
                 let up_perp = Vec2::Y - axis * axis.y;
+                // The intake side faces the valley: the upper one, or for an X engine's lower
+                // banks the lower one. The exhausts leave on the other side.
                 let side = if radial {
                     axis.perp()
                 } else if up_perp.length() > 0.1 {
-                    up_perp.normalize()
+                    up_perp.normalize() * if x_engine && axis.y < 0.0 { -1.0 } else { 1.0 }
                 } else {
                     Vec2::NEG_X
                 };
-                Cyl { bank: g.bank[i], z: zs[i], axis, side, fire: spec.firing_angle(i), pin0: pin_of(angles, i), pipe: spec.pipe_of[i], link: radial && i > 0 }
+                Cyl { bank: g.bank[i], z: zs[i], axis, side, fire: spec.firing_angle(i), pin0: pin_of(&angles, i), pipe: spec.pipe_of[i], link: radial && i > 0 }
             })
             .collect();
 
@@ -504,7 +521,9 @@ impl EngineModel {
             (zs.iter().copied().fold(f32::MIN, f32::max) + 0.62 * b, zs.iter().copied().fold(f32::MAX, f32::min) - 0.62 * b)
         };
 
-        let accent = if spec.name.de.starts_with("V12") || spec.name.de.contains("Flatplane") || spec.name.de.starts_with("V10") {
+        let accent = if x_engine {
+            Vec3::new(0.5, 0.33, 0.02)
+        } else if spec.name.de.starts_with("V12") || spec.name.de.contains("Flatplane") {
             Vec3::new(0.55, 0.02, 0.015)
         } else if g.pushrods {
             Vec3::new(0.75, 0.22, 0.01)
@@ -593,11 +612,13 @@ impl EngineModel {
                 if members.is_empty() {
                     return None;
                 }
-                // Collector below and outside the exhaust ports.
+                // Collector below and outside the exhaust ports; an X engine's sits level with
+                // the crank, in the side valley between its upper and lower bank.
+                let drop = if self.x_engine() { 0.0 } else { 1.1 * b };
                 let mut xy = Vec2::ZERO;
                 for c in &members {
                     let port = self.port(c, -1.0);
-                    xy += Vec2::new(port.x, port.y) - c.side * 0.55 * b + Vec2::new(0.0, -1.1 * b);
+                    xy += Vec2::new(port.x, port.y) - c.side * 0.55 * b - Vec2::new(0.0, drop);
                 }
                 xy /= members.len() as f32;
                 let zmax = members.iter().map(|c| c.z).fold(f32::MIN, f32::max);
@@ -628,6 +649,10 @@ impl EngineModel {
 
     fn radial(&self) -> bool {
         self.arrangement == Arrangement::Radial
+    }
+
+    fn x_engine(&self) -> bool {
+        matches!(self.arrangement, Arrangement::X(_))
     }
 
     /// Where the rod's lower end sits (crank pin, or knuckle pin on a radial's master rod)
@@ -748,7 +773,8 @@ impl EngineModel {
             // Intake: runner per cylinder into the plenum.
             let plenum = self.plenum(c0);
             let intake_tint = Vec3::new(0.35, 0.4, 0.5) * charred;
-            if bank == 0 || self.arrangement == Arrangement::Inline {
+            // One plenum per valley.
+            if bank == 0 || self.arrangement == Arrangement::Inline || (self.x_engine() && bank == 2) {
                 let full = self.z_front - self.z_rear;
                 o.loose(0.6, Id::new("plenum").at(bank), |o| {
                     o.ghost(Mesh::Cylinder, cyl_z(v3(plenum, (self.z_front + self.z_rear) * 0.5), 0.4 * b, full), intake_tint, 0.1);
@@ -777,14 +803,17 @@ impl EngineModel {
         let zc = (self.z_front + self.z_rear) * 0.5;
         let zl = self.z_front - self.z_rear;
         o.ghost(Mesh::Cube, cuboid(Vec3::new(0.0, -0.1 * b, zc), Vec3::X, Vec3::Y, Vec3::Z, Vec3::new(2.0 * case_half, 2.0 * case_half - 0.2 * b, zl)), block_tint, 0.05);
-        o.loose(0.6, Id::new("oil pan"), |o| {
-            o.ghost(
-                Mesh::Cube,
-                cuboid(Vec3::new(0.0, -case_half - 0.45 * b, zc), Vec3::X, Vec3::Y, Vec3::Z, Vec3::new(2.0 * case_half - 0.3 * b, 0.9 * b, zl - 0.3 * b)),
-                Vec3::new(0.2, 0.22, 0.26) * charred,
-                0.14,
-            );
-        });
+        // An X engine's lower banks sit where the oil pan would be; it has a dry sump.
+        if !self.x_engine() {
+            o.loose(0.6, Id::new("oil pan"), |o| {
+                o.ghost(
+                    Mesh::Cube,
+                    cuboid(Vec3::new(0.0, -case_half - 0.45 * b, zc), Vec3::X, Vec3::Y, Vec3::Z, Vec3::new(2.0 * case_half - 0.3 * b, 0.9 * b, zl - 0.3 * b)),
+                    Vec3::new(0.2, 0.22, 0.26) * charred,
+                    0.14,
+                );
+            });
+        }
 
         // Exhaust, glowing with heat.
         let t = ((pose.heat - 0.35) / 0.65).clamp(0.0, 1.0);
@@ -830,6 +859,8 @@ impl EngineModel {
         match self.arrangement {
             Arrangement::Inline | Arrangement::Radial => c.axis * (self.deck + 0.3 * b) + c.side * 1.5 * b,
             Arrangement::V(v) => Vec2::new(0.0, (self.deck + 0.55 * b) * (v * 0.5).to_radians().cos()),
+            // Upper valley for the upper banks, lower valley for the lower ones.
+            Arrangement::X(v) => Vec2::new(0.0, (self.deck + 0.55 * b) * (v * 0.5).to_radians().cos() * c.axis.y.signum()),
             Arrangement::Boxer => Vec2::new(0.0, self.r + 1.1 * b),
         }
     }
@@ -851,7 +882,9 @@ impl EngineModel {
 
     /// Open end of the tailpipe that starts at `from`.
     fn tailpipe_end(&self, from: Vec3) -> Vec3 {
-        Vec3::new(from.x, self.pipe_low().min(from.y), self.z_rear - 1.2 * self.bore)
+        // An X engine's lower banks fill the space below, so its pipes run straight back.
+        let y = if self.x_engine() { from.y } else { self.pipe_low().min(from.y) };
+        Vec3::new(from.x, y, self.z_rear - 1.2 * self.bore)
     }
 
     /// Where each exhaust pipe's tailpipe starts: after the turbine, at the end of the

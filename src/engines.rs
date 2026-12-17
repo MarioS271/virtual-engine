@@ -59,6 +59,9 @@ pub enum Arrangement {
     /// V engine with the given bank angle in degrees.
     V(f32),
     Boxer,
+    /// X engine: two V's with the given bank angle, one above and one below the crank, four
+    /// banks in all. The four cylinders at one position along the crank share a crank pin.
+    X(f32),
     /// Air-cooled radial: one row of cylinders around a single crank pin, with a master rod
     /// and articulated rods, driving a propeller.
     Radial,
@@ -331,27 +334,6 @@ pub fn all() -> Vec<EngineSpec> {
             load: Box::new(Car { name: Tr::new("Supersportwagen", "Supercar"), mass: 1480.0, wheel_r: 0.34, cda: 0.68, crr: 0.012, traction: 0.75, gauge_kmh: 360.0 }),
         },
         EngineSpec {
-            name: Tr::new("V10 5.2 Sauger", "V10 5.2 NA"),
-            layout: Tr::new("V10 90°, Hubzapfenversatz", "V10 90°, split crank pins"),
-            displacement_l: 5.2,
-            firing_order: vec![1, 6, 5, 10, 2, 7, 3, 8, 4, 9],
-            pipe_of: banks(10, |c| usize::from(c > 5)),
-            header_m: vec![0.6; 10],
-            torque: vec![(1000.0, 350.0), (3000.0, 450.0), (5000.0, 520.0), (6500.0, 560.0), (7500.0, 545.0), (8250.0, 520.0), (8700.0, 480.0), (9000.0, 420.0)],
-            idle_rpm: 1000.0,
-            redline_rpm: 8500.0,
-            limiter_rpm: 8700.0,
-            inertia: 0.18,
-            turbo: None,
-            geometry: Geometry { arrangement: Arrangement::V(90.0), bank: banks(10, |c| usize::from(c > 5)), bore_mm: 84.5, stroke_mm: 92.8, valves_per_cyl: 4, pushrods: false, diesel: false },
-            sound: Sound {
-                pulse_deg: 15.0, roughness: 0.22, pipes: vec![2.0, 2.1], reflect: -0.5, muffler_hz: 2400.0,
-                body_hz: 150.0, body_gain: 0.45, clatter: 0.05, pops: 0.5, volume: 1.15, stereo: 0.45, whine: 0.7,
-            },
-            gearbox: Gearbox { gears: vec![3.13, 2.59, 1.96, 1.55, 1.24, 1.0, 0.79], final_drive: 3.45, shift_s: 0.2 },
-            load: Box::new(Car { name: Tr::new("Supersportwagen", "Supercar"), mass: 1560.0, wheel_r: 0.345, cda: 0.75, crr: 0.012, traction: 1.0, gauge_kmh: 360.0 }),
-        },
-        EngineSpec {
             name: Tr::new("V12 6.5 Sauger", "V12 6.5 NA"),
             layout: Tr::new("V12 60°", "V12 60°"),
             displacement_l: 6.5,
@@ -371,6 +353,31 @@ pub fn all() -> Vec<EngineSpec> {
             },
             gearbox: Gearbox { gears: vec![3.09, 2.18, 1.63, 1.29, 1.03, 0.84, 0.69], final_drive: 3.73, shift_s: 0.15 },
             load: Box::new(Car { name: Tr::new("Hypercar", "Hypercar"), mass: 1550.0, wheel_r: 0.35, cda: 0.72, crr: 0.012, traction: 0.95, gauge_kmh: 360.0 }),
+        },
+        EngineSpec {
+            name: Tr::new("X24 9.6 Sauger", "X24 9.6 NA"),
+            layout: Tr::new("X24, vier Bänke im 90°-X, vier Pleuel je Hubzapfen", "X24, four banks in a 90° X, four rods per crank pin"),
+            displacement_l: 9.6,
+            // Six throws like a V12 (1&6, 2&5, 3&4 paired, 120° apart), each carrying one
+            // cylinder of every bank; this order fires all 24 evenly, every 30°. Banks:
+            // 1-6 upper left, 7-12 upper right, 13-18 lower left, 19-24 lower right.
+            firing_order: vec![1, 17, 21, 7, 5, 15, 24, 8, 4, 13, 23, 9, 6, 14, 22, 12, 2, 16, 19, 11, 3, 18, 20, 10],
+            // Left banks into the left exhaust, right banks into the right one.
+            pipe_of: banks(24, |c| usize::from(matches!((c - 1) / 6, 1 | 3))),
+            header_m: (0..24).map(|i| 0.5 + 0.04 * (i % 6) as f32).collect(),
+            torque: vec![(1000.0, 520.0), (2500.0, 700.0), (4000.0, 820.0), (5500.0, 920.0), (7000.0, 990.0), (8000.0, 1000.0), (9000.0, 960.0), (9800.0, 880.0)],
+            idle_rpm: 1100.0,
+            redline_rpm: 9500.0,
+            limiter_rpm: 9800.0,
+            inertia: 0.3,
+            turbo: None,
+            geometry: Geometry { arrangement: Arrangement::X(90.0), bank: banks(24, |c| (c - 1) / 6), bore_mm: 80.0, stroke_mm: 80.0, valves_per_cyl: 4, pushrods: false, diesel: false },
+            sound: Sound {
+                pulse_deg: 11.0, roughness: 0.18, pipes: vec![2.4, 2.5], reflect: -0.5, muffler_hz: 3200.0,
+                body_hz: 180.0, body_gain: 0.3, clatter: 0.04, pops: 0.5, volume: 1.25, stereo: 0.45, whine: 0.8,
+            },
+            gearbox: Gearbox { gears: vec![3.2, 2.3, 1.75, 1.38, 1.1, 0.9, 0.72], final_drive: 3.95, shift_s: 0.15 },
+            load: Box::new(Car { name: Tr::new("Monster-Hypercar", "Monster hypercar"), mass: 1700.0, wheel_r: 0.35, cda: 0.7, crr: 0.012, traction: 1.0, gauge_kmh: 440.0 }),
         },
         EngineSpec {
             name: Tr::new("Stern 7 7.0 Flugmotor", "Radial 7 7.0 Aero"),

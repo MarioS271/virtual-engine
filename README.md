@@ -32,8 +32,8 @@ Physics and sound run in the audio callback at 48 kHz on the same clock: each cy
 | I6 3.0 Twin-Turbo | Inline, 6 cylinders |
 | V8 6.2 Crossplane | V8 90°, crossplane crank, cam-in-block |
 | V8 3.9 Flat-Plane | V8 90°, flat-plane crank |
-| V10 5.2 NA | V10 90°, split crank pins |
 | V12 6.5 NA | V12 60° |
+| X24 9.6 NA | X, four banks of six cylinders at 90°, four rods on each crank pin; drives a monster hypercar |
 | Radial 7 7.0 Aero | Radial, 7 cylinders, air-cooled, master and articulated rods; drives a wooden propeller on a test stand through the gearbox |
 
 ## Controls
