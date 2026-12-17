@@ -3,6 +3,20 @@ export struct EngineEntry {
     sub: string,
 }
 
+// The second gauge: what the gearbox drives (a car's speed, a propeller's rpm).
+export struct OutputGauge {
+    caption: string,
+    // Unit next to a reading.
+    unit: string,
+    // Unit printed on the dial, including the label scale.
+    dial-unit: string,
+    max: float,
+    label-step: float,
+    // Dial labels show the value divided by this.
+    label-div: float,
+    minor-per-label: int,
+}
+
 global Theme {
     // 0 = intact, 1 = fully charred after an engine explosion.
     in-out property <float> burn;
@@ -1088,7 +1102,8 @@ component MotorView inherits Rectangle {
     in property <float> redline-rpm;
     in property <float> critical-rpm;
     in property <float> gauge-max-rpm;
-    in property <float> speed;
+    in property <float> output;
+    in property <OutputGauge> output-gauge;
     in property <string> gear;
     in property <float> throttle;
     in property <float> clutch;
@@ -1357,12 +1372,12 @@ component MotorView inherits Rectangle {
                 alignment: center;
                 spacing: 2px;
                 Caption {
-                    text: "GESCHWINDIGKEIT";
+                    text: root.output-gauge.caption;
                     horizontal-alignment: right;
                 }
 
                 Text {
-                    text: round(root.speed) + " km/h";
+                    text: round(root.output) + " " + root.output-gauge.unit;
                     color: Theme.text;
                     font-size: 26px;
                     font-weight: 800;
@@ -1413,7 +1428,9 @@ export component AppWindow inherits Window {
     in-out property <float> volume: 0.7;
 
     in property <float> rpm;
-    in property <float> speed;
+    // Reading of the second gauge, described by `output-gauge`.
+    in property <float> output;
+    in property <OutputGauge> output-gauge: { caption: "GESCHWINDIGKEIT", unit: "km/h", dial-unit: "KM/H", max: 260, label-step: 20, label-div: 1, minor-per-label: 2 };
     in property <float> throttle;
     in property <float> clutch;
     in property <float> brake;
@@ -1444,8 +1461,6 @@ export component AppWindow inherits Window {
     in-out property <bool> pops-enabled: true;
     in-out property <bool> limiter-enabled: true;
     in-out property <int> turbo-sound: 1;
-    in property <float> gauge-max-speed: 260;
-    in property <float> speed-label-step: 20;
     in property <bool> has-turbo;
 
     in property <string> info-layout;
@@ -1822,19 +1837,19 @@ export component AppWindow inherits Window {
                                     padding: 20px;
                                     spacing: 4px;
                                     Caption {
-                                        text: "GESCHWINDIGKEIT";
+                                        text: root.output-gauge.caption;
                                     }
 
                                     Gauge {
                                         min-width: 280px;
                                         min-height: 280px;
-                                        value: root.speed;
-                                        max-value: root.gauge-max-speed;
-                                        label-step: root.speed-label-step;
-                                        label-div: 1;
-                                        minor-per-label: root.speed-label-step > 20 ? 4 : 2;
-                                        readout: round(root.speed);
-                                        unit: "KM/H";
+                                        value: root.output;
+                                        max-value: root.output-gauge.max;
+                                        label-step: root.output-gauge.label-step;
+                                        label-div: root.output-gauge.label-div;
+                                        minor-per-label: root.output-gauge.minor-per-label;
+                                        readout: round(root.output);
+                                        unit: root.output-gauge.dial-unit;
                                         accent: Theme.speed;
                                     }
                                 }
@@ -1862,7 +1877,8 @@ export component AppWindow inherits Window {
                     redline-rpm: root.redline-rpm;
                     critical-rpm: root.critical-rpm;
                     gauge-max-rpm: root.gauge-max-rpm;
-                    speed: root.speed;
+                    output: root.output;
+                    output-gauge: root.output-gauge;
                     gear: root.gear;
                     throttle: root.throttle;
                     clutch: root.clutch;

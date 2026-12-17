@@ -74,7 +74,9 @@ pub struct Shared {
 
     // Outputs (simulation -> UI)
     pub rpm: AtomicF32,
-    pub kmh: AtomicF32,
+    /// Speed of the load's output shaft (wheels, propeller) in rad/s; `Load::reading` turns
+    /// it into what the gauge shows.
+    pub out_speed: AtomicF32,
     pub throttle_pos: AtomicF32,
     pub clutch_pos: AtomicF32,
     pub brake_pos: AtomicF32,
@@ -88,6 +90,8 @@ pub struct Shared {
     /// Simulation clock, and simulation seconds since the engine blew (negative if intact).
     pub sim_time: AtomicF32,
     pub blown_time: AtomicF32,
+    /// How close an overrevving engine is to letting go, 0..1.
+    pub strain: AtomicF32,
     /// Crank angle in degrees (0..720), the same angle the sound is generated from.
     pub crank: AtomicF32,
     /// The cylinders are burning fuel (running, no fuel or limiter cut).

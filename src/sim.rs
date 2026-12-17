@@ -10,7 +10,6 @@ use std::sync::atomic::Ordering::Relaxed;
 
 const RAD_TO_RPM: f32 = 60.0 / TAU;
 const RAD_TO_DEG: f32 = 180.0 / PI;
-const G: f32 = 9.81;
 
 /// Clutch pedal position (1 = pressed) to engagement (1 = fully closed), soft around the bite point.
 fn engagement(pedal: f32) -> f32 {
@@ -26,8 +25,8 @@ fn approach(x: f32, target: f32, up: f32, down: f32, dt: f32) -> f32 {
 struct State {
     /// Crank speed, rad/s.
     omega: f32,
-    /// Vehicle speed, m/s.
-    v: f32,
+    /// Speed of the load's output shaft (wheels, propeller), rad/s.
+    w_out: f32,
     /// 0 = neutral.
     gear: usize,
     throttle: f32,
@@ -50,7 +49,12 @@ struct State {
     blown: bool,
     /// Simulation seconds since it blew.
     blown_t: f32,
+    /// Damage from overrevving, 0..1; the engine lets go at 1.
+    strain: f32,
 }
+
+/// Simulation seconds an engine survives just past its critical speed.
+const FAILURE_DELAY: f32 = 0.6;
 
 /// Driver-selectable options, read once per audio buffer.
 struct Options {
@@ -138,7 +142,7 @@ impl Sim {
         let s = &self.st;
         let sh = &self.shared;
         sh.rpm.store(s.omega * RAD_TO_RPM);
-        sh.kmh.store(s.v * 3.6);
+        sh.out_speed.store(s.w_out);
         sh.throttle_pos.store(s.throttle);
         sh.clutch_pos.store(s.clutch);
         sh.brake_pos.store(s.brake);
@@ -163,6 +167,7 @@ impl Sim {
         sh.state.store(state as i32, Relaxed);
         sh.sim_time.store(self.time as f32);
         sh.blown_time.store(if s.blown { s.blown_t } else { -1.0 });
+        sh.strain.store(if s.blown { 0.0 } else { s.strain });
     }
 
     fn toggle_ignition(&mut self) {
@@ -184,7 +189,7 @@ impl Sim {
     }
 
     fn shift(&mut self, dir: i32) {
-        let n = self.spec().car.gears.len() as i32;
+        let n = self.spec().gearbox.gears.len() as i32;
         let target = (self.st.gear as i32 + dir).clamp(0, n) as usize;
         if target == self.st.gear {
             return;
@@ -224,15 +229,20 @@ impl Sim {
         let rpm = s.omega * RAD_TO_RPM;
 
         // Overrevving destroys the engine, however it got there (limiter off, or a downshift
-        // that lets the wheels drive the crank past its limit).
+        // that lets the wheels drive the crank past its limit). It holds out for a moment,
+        // shorter the further past the critical speed it runs, and recovers below it.
         let mut explode = false;
         if s.blown {
             s.blown_t += dt;
-        } else if rpm > e.critical_rpm() {
-            s.blown = true;
-            s.running = false;
-            s.cranking = false;
-            explode = true;
+        } else {
+            let over = rpm / e.critical_rpm() - 1.0;
+            s.strain = if over > 0.0 { s.strain + dt * (1.0 + 4.0 * over) / FAILURE_DELAY } else { (s.strain - dt / FAILURE_DELAY).max(0.0) };
+            if s.strain >= 1.0 {
+                s.blown = true;
+                s.running = false;
+                s.cranking = false;
+                explode = true;
+            }
         }
 
         // Starter motor
@@ -313,29 +323,24 @@ impl Sim {
         let t_e = t_comb + t_start - (fric + pump) * spin - t_seize;
 
         // Drivetrain. The clutch transmits whatever torque keeps both sides at the same speed,
-        // up to its capacity; beyond that it slips.
-        let car = &e.car;
-        let m_eff = car.mass * 1.04;
-        let r = car.wheel_r;
-        let vf = (s.v / 0.5).min(1.0);
-        let f_res = 0.5 * 1.2 * car.cda * s.v * s.v + car.crr * car.mass * G * vf + s.brake * car.mass * G * vf;
+        // up to its capacity; beyond that it slips. The load is seen through the gear ratio.
+        let load = &e.load;
+        let t_load = load.drag(s.w_out, s.brake);
         let eng = engagement(s.clutch);
         let (t_clutch, ratio) = if s.gear > 0 {
-            let ratio = car.gears[s.gear - 1] * car.final_drive;
-            let i_d = m_eff * r * r / (ratio * ratio);
-            let w_d = s.v / r * ratio;
-            let t_d = -f_res * r / ratio;
-            // Clutch capacity, and the tyres' grip seen from the engine: beyond it the wheels spin.
-            let grip = car.traction * car.mass * G * r / ratio;
-            let cap = (e.clutch_capacity() * eng).min(grip);
+            let ratio = e.gearbox.ratio(s.gear);
+            let i_d = load.inertia() / (ratio * ratio);
+            let w_d = s.w_out * ratio;
+            let t_d = -t_load / ratio;
+            // Clutch capacity, and the load's grip seen from the engine: beyond it the wheels spin.
+            let cap = (e.clutch_capacity() * eng).min(load.grip() / ratio);
             let lock = (s.omega - w_d + dt * (t_e / e.inertia - t_d / i_d)) / (dt * (1.0 / e.inertia + 1.0 / i_d));
             (lock.clamp(-cap, cap), ratio)
         } else {
             (0.0, 0.0)
         };
         s.omega = (s.omega + dt * (t_e - t_clutch) / e.inertia).max(0.0);
-        let f_drive = if ratio > 0.0 { t_clutch * ratio / r } else { 0.0 };
-        s.v = (s.v + dt * (f_drive - f_res) / m_eff).max(0.0);
+        s.w_out = (s.w_out + dt * (t_clutch * ratio - t_load) / load.inertia()).max(0.0);
 
         let pops = if self.opts.pops && s.running && (s.fuel_cut || s.limiter_cut) && rpm > 0.45 * e.redline_rpm {
             let fade = if s.limiter_cut { 0.5 } else { (1.0 - s.lift_time / 2.5).max(0.0) };
@@ -352,8 +357,8 @@ impl Sim {
             load: (s.map * turbo_factor).clamp(0.0, 1.0),
             throttle: s.throttle,
             boost: s.boost,
-            speed: s.v,
-            shaft_rps: if s.gear > 0 && eng > 0.5 { s.v / r * car.final_drive / TAU } else { 0.0 },
+            speed: load.passing_speed(s.w_out),
+            shaft_rps: if s.gear > 0 && eng > 0.5 { s.w_out * e.gearbox.final_drive / TAU } else { 0.0 },
             cranking: s.cranking,
             pops,
         };
@@ -416,6 +421,11 @@ mod tests {
         fn rpm(&self) -> f32 {
             self.sh.rpm.load()
         }
+
+        /// What the load's gauge shows (km/h, propeller rpm).
+        fn reading(&self) -> f32 {
+            self.sim.spec().load.reading(self.sh.out_speed.load())
+        }
     }
 
     #[test]
@@ -437,18 +447,21 @@ mod tests {
             r.sh.gas.store(true, Relaxed);
             r.run(0.3);
             r.sh.clutch.store(false, Relaxed);
+            // Up to 40 % of the load's gauge: 100 km/h or so for a car.
+            let gauge = spec.load.gauge();
+            let target = 0.4 * gauge.max;
             let t0 = r.t;
-            let mut t100 = None;
+            let mut t_target = None;
             let mut gas_rms = 0.0;
             while r.t - t0 < 30.0 {
                 r.run(0.05);
-                if t100.is_none() && r.sh.kmh.load() >= 100.0 {
-                    t100 = Some(r.t - t0);
+                if t_target.is_none() && r.reading() >= target {
+                    t_target = Some(r.t - t0);
                 }
                 assert_ne!(r.sh.state.load(Relaxed), EngineState::Stalled as i32, "{} stalled", spec.name);
                 let gear = r.sh.gear.load(Relaxed) as usize;
                 let engaged = r.sh.clutch_pos.load() < 0.02;
-                if engaged && r.rpm() > 0.95 * spec.redline_rpm && gear < spec.car.gears.len() {
+                if engaged && r.rpm() > 0.95 * spec.redline_rpm && gear < spec.gearbox.gears.len() {
                     gas_rms = r.take_rms();
                     r.sh.gas.store(false, Relaxed);
                     r.sh.clutch.store(true, Relaxed);
@@ -459,19 +472,21 @@ mod tests {
                     r.sh.gas.store(true, Relaxed);
                 }
             }
-            let vmax = r.sh.kmh.load();
+            let reached = r.reading();
             println!(
-                "{:<20} idle {:>5.0} rpm  0-100 {:>5.1} s  after 30 s: {:>3.0} km/h in gear {}  rms idle {:.3} wot {:.3}  peak {:.2}",
+                "{:<21} idle {:>5.0} rpm  to {:>4.0} {:<5} {:>5.1} s  after 30 s: {:>4.0} in gear {}  rms idle {:.3} wot {:.3}  peak {:.2}",
                 spec.name,
                 idle,
-                t100.unwrap_or(f32::NAN),
-                vmax,
+                target,
+                gauge.unit,
+                t_target.unwrap_or(f32::NAN),
+                reached,
                 r.sh.gear.load(Relaxed),
                 idle_rms,
                 gas_rms,
                 r.peak
             );
-            assert!(t100.is_some(), "{} never reached 100 km/h", spec.name);
+            assert!(t_target.is_some(), "{} never reached {target} {}", spec.name, gauge.unit);
         }
     }
 
@@ -524,6 +539,26 @@ mod tests {
         }
     }
 
+    /// Past the critical speed the engine holds out for a moment before it lets go.
+    #[test]
+    fn overrev_fails_after_a_delay() {
+        let mut r = Run::new(5);
+        let crit = r.sim.spec().critical_rpm();
+        r.sh.limiter_on.store(false, Relaxed);
+        r.run(3.0);
+        r.sh.gas.store(true, Relaxed);
+        while r.rpm() < crit {
+            assert!(r.t < 20.0, "never reached {crit} rpm");
+            r.run(0.01);
+        }
+        let over_at = r.t;
+        while r.sh.state.load(Relaxed) != EngineState::Blown as i32 {
+            r.run(0.01);
+        }
+        let delay = r.t - over_at;
+        assert!(delay > 0.3 && delay < 0.7, "blew {delay} s after passing {crit} rpm");
+    }
+
     #[test]
     fn money_shift_blows_the_engine() {
         let mut r = Run::new(5);
@@ -532,11 +567,13 @@ mod tests {
         r.run(0.3);
         r.sh.shift.store(4, Relaxed);
         r.run(0.1);
-        r.sim.st.v = 200.0 / 3.6;
+        // 200 km/h; `reading` is proportional to the shaft speed.
+        r.sim.st.w_out = 200.0 / r.sim.spec().load.reading(1.0);
         r.sh.shift.store(-3, Relaxed);
         r.run(0.1);
         r.sh.clutch.store(false, Relaxed);
-        r.run(1.5);
+        // The clutch takes about a second to bite, then the engine holds out for a moment.
+        r.run(2.0);
         assert_eq!(r.sh.state.load(Relaxed), EngineState::Blown as i32);
     }
 

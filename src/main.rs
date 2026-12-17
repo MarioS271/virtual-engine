@@ -1,6 +1,8 @@
 mod audio;
 mod dsp;
 mod engines;
+mod fmt;
+mod load;
 mod model3d;
 mod render3d;
 mod shared;
@@ -8,6 +10,7 @@ mod sim;
 mod synth;
 mod view3d;
 
+use fmt::de;
 use shared::Shared;
 use slint::{GraphicsAPI, ModelRc, RenderingState, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
@@ -23,31 +26,22 @@ const HINT_DURATION: Duration = Duration::from_millis(2500);
 /// Simulation speed per slow-motion step of the UI.
 const TIME_SCALES: [f32; 7] = [1.0, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01];
 
-/// German number format: thousands separated by '.', `decimals` places after ','.
-fn de(v: f32, decimals: usize) -> String {
-    let s = format!("{v:.decimals$}");
-    let (int, frac) = s.split_once('.').map_or((s.as_str(), None), |(i, f)| (i, Some(f)));
-    let mut out = String::new();
-    for (i, ch) in int.chars().enumerate() {
-        if i > 0 && (int.len() - i) % 3 == 0 {
-            out.push('.');
-        }
-        out.push(ch);
-    }
-    if let Some(f) = frac {
-        out.push(',');
-        out.push_str(f);
-    }
-    out
-}
 
 fn show_engine(ui: &AppWindow, e: &engines::EngineSpec) {
     let kw = e.max_power_kw();
     ui.set_gauge_max_rpm(e.gauge_max_rpm());
     ui.set_redline_rpm(e.redline_rpm);
     ui.set_critical_rpm(e.critical_rpm());
-    ui.set_gauge_max_speed(e.car.gauge_kmh);
-    ui.set_speed_label_step(if e.car.gauge_kmh > 280.0 { 40.0 } else { 20.0 });
+    let g = e.load.gauge();
+    ui.set_output_gauge(OutputGauge {
+        caption: g.caption.into(),
+        unit: g.unit.into(),
+        dial_unit: g.dial_unit.into(),
+        max: g.max,
+        label_step: g.label_step,
+        label_div: g.label_div,
+        minor_per_label: g.minor_per_label,
+    });
     ui.set_has_turbo(e.turbo.is_some());
     ui.set_info_layout(e.layout.into());
     ui.set_info_disp(format!("{} l", de(e.displacement_l, 1)).into());
@@ -58,7 +52,7 @@ fn show_engine(ui: &AppWindow, e: &engines::EngineSpec) {
         Some(t) => format!("Turbo · {} bar", de(t.max_bar, 1)).into(),
         None => "Sauger".into(),
     });
-    ui.set_info_car(format!("{} · {} kg · {}-Gang", e.car.name, de(e.car.mass, 0), e.car.gears.len()).into());
+    ui.set_info_car(format!("{} · {}-Gang", e.load.describe(), e.gearbox.gears.len()).into());
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -76,7 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .map(|e| EngineEntry {
             name: e.name.into(),
-            sub: format!("{} · {} PS", e.car.name, de(e.max_power_kw() * 1.36, 0)).into(),
+            sub: format!("{} · {} PS", e.load.name(), de(e.max_power_kw() * 1.36, 0)).into(),
         })
         .collect();
     ui.set_engines(ModelRc::new(VecModel::from(entries)));
@@ -255,7 +249,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let Some(ui) = ui.upgrade() else { return };
             let spec = &specs[shared.engine.load(Relaxed).min(specs.len() - 1)];
             ui.set_rpm(shared.rpm.load());
-            ui.set_speed(shared.kmh.load());
+            ui.set_output(spec.load.reading(shared.out_speed.load()));
             ui.set_throttle(shared.throttle_pos.load());
             ui.set_clutch(shared.clutch_pos.load());
             ui.set_brake(shared.brake_pos.load());
