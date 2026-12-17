@@ -502,7 +502,7 @@ impl EngineModel {
             (zs.iter().copied().fold(f32::MIN, f32::max) + 0.62 * b, zs.iter().copied().fold(f32::MAX, f32::min) - 0.62 * b)
         };
 
-        let accent = if spec.name.starts_with("V12") || spec.name.contains("Flatplane") || spec.name.starts_with("V10") {
+        let accent = if spec.name.de.starts_with("V12") || spec.name.de.contains("Flatplane") || spec.name.de.starts_with("V10") {
             Vec3::new(0.55, 0.02, 0.015)
         } else if g.pushrods {
             Vec3::new(0.75, 0.22, 0.01)
@@ -1327,22 +1327,22 @@ mod tests {
     fn every_engine_builds_with_sane_kinematics() {
         for spec in engines::all() {
             let m = EngineModel::new(&spec);
-            assert!(m.radius > 0.1 && m.radius < 1.5, "{}: radius {}", spec.name, m.radius);
+            assert!(m.radius > 0.1 && m.radius < 1.5, "{}: radius {}", spec.name.en, m.radius);
             for c in &m.cyls {
                 // Top dead centre at ignition: the piston reaches r + l. Articulated rods on a
                 // radial's master rod come close; their stroke differs a little.
                 let tol = if c.link { 0.07 * m.r } else { 1e-3 * m.r };
                 let tdc = c.fire - EXHAUST_OPENS;
                 let x = m.rod(c, tdc).1;
-                assert!((x - (m.r + m.l)).abs() < tol, "{}: tdc {x}", spec.name);
+                assert!((x - (m.r + m.l)).abs() < tol, "{}: tdc {x}", spec.name.en);
                 assert!(m.cycle(c, tdc) < 1e-3 || m.cycle(c, tdc) > 719.99);
                 // Bottom dead centre half a turn later.
                 let x = m.rod(c, tdc + 180.0).1;
-                assert!((x - (m.l - m.r)).abs() < tol, "{}: bdc {x}", spec.name);
+                assert!((x - (m.l - m.r)).abs() < tol, "{}: bdc {x}", spec.name.en);
                 // No piston ever leaves its bore or hits the head.
                 for k in 0..36 {
                     let x = m.rod(c, k as f32 * 10.0).1;
-                    assert!(x > m.l - m.r - tol && x < m.r + m.l + tol, "{}: piston at {x}", spec.name);
+                    assert!(x > m.l - m.r - tol && x < m.r + m.l + tol, "{}: piston at {x}", spec.name.en);
                 }
             }
             let mut parts = Vec::new();
@@ -1351,17 +1351,17 @@ mod tests {
             for k in 0..72 {
                 m.moving_parts(&pose, Spin { crank: k as f32 * 10.0, ..Spin::default() }, &mut parts);
             }
-            assert!(parts.iter().all(|p| p.xf.is_finite()), "{}", spec.name);
+            assert!(parts.iter().all(|p| p.xf.is_finite()), "{}", spec.name.en);
         }
     }
 
     #[test]
     fn v8_pairs_share_crank_pins() {
-        for spec in engines::all().into_iter().filter(|s| s.name.starts_with("V8")) {
+        for spec in engines::all().into_iter().filter(|s| s.name.de.starts_with("V8")) {
             let m = EngineModel::new(&spec);
             let pins: Vec<f32> = m.cyls.iter().map(|c| c.pin0).collect();
             let shared = (0..pins.len()).filter(|&i| (0..pins.len()).any(|j| j != i && ang_dist(pins[i], pins[j]) < 1.0 && (m.cyls[i].z - m.cyls[j].z).abs() < 0.6 * m.bore)).count();
-            assert_eq!(shared, 8, "{}: {pins:?}", spec.name);
+            assert_eq!(shared, 8, "{}: {pins:?}", spec.name.en);
         }
     }
 }

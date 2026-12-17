@@ -4,7 +4,7 @@
 //! Everything here is seen at the output shaft behind the final drive: the wheels of a car,
 //! the hub of a propeller. `w` is that shaft's speed in rad/s (never negative).
 
-use crate::fmt::de;
+use crate::i18n::{Lang, Tr};
 use std::f32::consts::TAU;
 
 const G: f32 = 9.81;
@@ -12,11 +12,11 @@ const AIR_DENSITY: f32 = 1.2;
 
 /// How the second gauge shows the load's speed.
 pub struct GaugeSpec {
-    pub caption: &'static str,
+    pub caption: Tr,
     /// Unit next to a reading ("km/h").
-    pub unit: &'static str,
+    pub unit: Tr,
     /// Unit printed on the dial, including the label scale ("KM/H", "U/MIN · ×100").
-    pub dial_unit: &'static str,
+    pub dial_unit: Tr,
     pub max: f32,
     pub label_step: f32,
     /// Dial labels show the value divided by this.
@@ -26,9 +26,11 @@ pub struct GaugeSpec {
 
 pub trait Load: Send + Sync {
     /// Short name for the engine list.
-    fn name(&self) -> &str;
-    /// One line for the info card.
-    fn describe(&self) -> String;
+    fn name(&self) -> Tr;
+    /// Caption of its line on the info card ("FAHRZEUG").
+    fn caption(&self) -> Tr;
+    /// Its line on the info card.
+    fn describe(&self, lang: Lang) -> String;
     /// Rotating inertia at the output shaft, kg·m².
     fn inertia(&self) -> f32;
     /// Torque holding the output shaft back at speed `w`, with the brake pedal at `brake`
@@ -53,7 +55,7 @@ fn moving(w: f32, w0: f32) -> f32 {
 }
 
 pub struct Car {
-    pub name: &'static str,
+    pub name: Tr,
     pub mass: f32,
     pub wheel_r: f32,
     /// Drag coefficient times frontal area in m².
@@ -65,12 +67,16 @@ pub struct Car {
 }
 
 impl Load for Car {
-    fn name(&self) -> &str {
+    fn name(&self) -> Tr {
         self.name
     }
 
-    fn describe(&self) -> String {
-        format!("{} · {} kg", self.name, de(self.mass, 0))
+    fn caption(&self) -> Tr {
+        Tr::new("FAHRZEUG", "VEHICLE")
+    }
+
+    fn describe(&self, lang: Lang) -> String {
+        format!("{} · {} kg", self.name.get(lang), lang.number(self.mass, 0))
     }
 
     fn inertia(&self) -> f32 {
@@ -96,9 +102,9 @@ impl Load for Car {
     fn gauge(&self) -> GaugeSpec {
         let step = if self.gauge_kmh > 280.0 { 40.0 } else { 20.0 };
         GaugeSpec {
-            caption: "GESCHWINDIGKEIT",
-            unit: "km/h",
-            dial_unit: "KM/H",
+            caption: Tr::new("GESCHWINDIGKEIT", "SPEED"),
+            unit: Tr::new("km/h", "km/h"),
+            dial_unit: Tr::new("KM/H", "KM/H"),
             max: self.gauge_kmh,
             label_step: step,
             label_div: 1.0,
@@ -114,7 +120,7 @@ impl Load for Car {
 /// A propeller on a test stand: it absorbs torque growing with the square of its speed and
 /// stays where it is, so nothing passes by.
 pub struct Propeller {
-    pub name: &'static str,
+    pub name: Tr,
     pub diameter: f32,
     pub blades: usize,
     /// Rotating inertia of propeller and hub, kg·m².
@@ -128,12 +134,17 @@ pub struct Propeller {
 }
 
 impl Load for Propeller {
-    fn name(&self) -> &str {
+    fn name(&self) -> Tr {
         self.name
     }
 
-    fn describe(&self) -> String {
-        format!("{} · {}-Blatt · {} m", self.name, self.blades, de(self.diameter, 1))
+    fn caption(&self) -> Tr {
+        Tr::new("PROPELLER", "PROPELLER")
+    }
+
+    fn describe(&self, lang: Lang) -> String {
+        let blades = lang.pick("Blatt", "blade");
+        format!("{} · {}-{blades} · {} m", self.name.get(lang), self.blades, lang.number(self.diameter, 1))
     }
 
     fn inertia(&self) -> f32 {
@@ -155,9 +166,9 @@ impl Load for Propeller {
 
     fn gauge(&self) -> GaugeSpec {
         GaugeSpec {
-            caption: "PROPELLER",
-            unit: "U/min",
-            dial_unit: "U/MIN · ×100",
+            caption: Tr::new("PROPELLER", "PROPELLER"),
+            unit: Tr::new("U/min", "rpm"),
+            dial_unit: Tr::new("U/MIN · ×100", "RPM · ×100"),
             max: self.gauge_rpm,
             label_step: 500.0,
             label_div: 100.0,
