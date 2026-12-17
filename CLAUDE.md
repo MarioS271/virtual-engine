@@ -41,7 +41,8 @@ Overrun pops are decided in the synth even when their sound is off (`SynthInput:
 `time_scale` scales the physics `dt`, but the design keeps the real world audible:
 - pedals move at real-time rates
 - each exhaust pulse keeps its real duration and pitch (`dtheta_real`)
-- events that unfold over time (blow-off, surge, gear grind, explosion) slow down via `Synth::set_time_scale`
+- events that unfold over time (gear grind, explosion) slow down via `Synth::set_time_scale`
+- the turbo's blow-off and surge play at real speed: slowed down they sound like a different noise
 - airflow noises (wind, road) follow the apparent air speed, so they get quieter and duller rather than lower-pitched
 
 Keep these rules when adding sounds or physics.

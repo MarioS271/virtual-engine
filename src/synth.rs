@@ -13,8 +13,9 @@
 //!
 //! In slow motion the crank turns slower, so the cylinders fire less often, but each pulse
 //! keeps its real duration and every resonance its real pitch: one firing still sounds like a
-//! real bang. Events that unfold over time (blow-off, surge, gear grind, explosion) slow down
-//! with the simulation. Wind and road noise follow the speed at which the world passes by in
+//! real bang. Events that unfold over time (gear grind, explosion) slow down with the
+//! simulation. The turbo's blow-off and surge play at real speed, since a slowed hiss or
+//! flutter sounds like a different noise rather than the same one in slow motion. Wind and road noise follow the speed at which the world passes by in
 //! slow motion, so they get quieter and softer, like a gentler airflow.
 
 use crate::dsp::{Biquad, DcBlock, OnePole, Rng};
@@ -151,9 +152,7 @@ pub struct Synth {
     clanks: Vec<(f32, f32, f32)>,
     /// Simulation seconds per real second (1 = real time).
     scale: f32,
-    bov_decay_s: f32,
     grind_decay_s: f32,
-    flutter_decay_s: f32,
     dc_l: DcBlock,
     dc_r: DcBlock,
 }
@@ -270,9 +269,7 @@ impl Synth {
             boom_rumble: OnePole::new(fs, 180.0),
             clanks: Vec::new(),
             scale: 1.0,
-            bov_decay_s: 0.0,
             grind_decay_s: 0.0,
-            flutter_decay_s: 0.0,
             dc_l: DcBlock::new(fs, 18.0),
             dc_r: DcBlock::new(fs, 18.0),
         }
@@ -313,10 +310,8 @@ impl Synth {
 
     pub fn set_time_scale(&mut self, scale: f32) {
         self.scale = scale;
-        self.bov_decay_s = self.bov_decay.powf(scale);
         self.grind_decay_s = self.grind_decay.powf(scale);
         self.flame_decay_s = self.flame_decay.powf(scale);
-        self.flutter_decay_s = self.flutter_decay.powf(scale);
     }
 
     /// The driver lifted off while the turbo was boosting.
@@ -480,19 +475,19 @@ impl Synth {
         // Compressor surge: without a blow-off valve the trapped boost pushes back through the
         // compressor in bursts that slow down as the pressure falls.
         if self.flutter_env > 1e-3 {
-            let f = (8.0 + 18.0 * self.flutter_env) * self.scale;
+            let f = 8.0 + 18.0 * self.flutter_env;
             self.flutter_ph = (self.flutter_ph + f / fs).fract();
             let s = (self.flutter_ph * TAU).sin().max(0.0);
             let burst = s * s * s * s;
             let air = self.flutter_bp.process(self.rng.bipolar()) * 0.7 + self.flutter_bp2.process(self.rng.bipolar()) * 0.35;
             let tone = (self.whistle_ph * TAU).sin() * 0.25;
             extra += (air * 2.6 + tone) * burst * self.flutter_env;
-            self.flutter_env *= self.flutter_decay_s;
+            self.flutter_env *= self.flutter_decay;
         }
         let bov_noise = self.bov_bp.process(self.rng.bipolar());
         if self.bov_env > 1e-4 {
             extra += bov_noise * self.bov_env * 0.6;
-            self.bov_env *= self.bov_decay_s;
+            self.bov_env *= self.bov_decay;
         }
 
         if i.cranking {
