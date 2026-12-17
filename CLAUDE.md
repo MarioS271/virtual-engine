@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Commands
 
-Building on Linux needs the ALSA headers (`libasound2-dev`); without them `alsa-sys` fails in its build script.
+Building on Linux needs the ALSA and udev headers (`libasound2-dev`, `libudev-dev`); without them `alsa-sys` or `libudev-sys` (game controllers, via gilrs) fails in its build script.
 
 ```sh
 cargo build --release
@@ -19,10 +19,10 @@ The snapshot test (`src/view3d.rs`, `mod snapshots`) creates its own wgpu device
 
 ## Architecture
 
-Two threads share state only through atomics in `src/shared.rs` (`Shared`, with an `AtomicF32` wrapper): inputs from the UI to the simulation (pedals, shift requests, ignition, engine choice, options, `time_scale`) and outputs back (rpm, speed, pedal positions, gear, state, crank angle, hints).
+Two threads share state only through atomics in `src/shared.rs` (`Shared`, with an `AtomicF32` wrapper): inputs from the UI to the simulation (pedal positions 0..1, shift requests, ignition, engine choice, options, `time_scale`) and outputs back (rpm, speed, pedal positions, gear, state, crank angle, hints).
 
 - **Audio thread** (`src/audio.rs`, cpal): the output callback runs `Sim::render` (`src/sim.rs`), which steps the physics once per sample at 48 kHz and feeds each step's `SynthInput` to `Synth::sample` (`src/synth.rs`). Physics and sound share one clock. Without an audio device, `audio::run_silent` runs the same sim on a plain thread.
-- **UI thread** (`src/main.rs`, Slint): a 16 ms timer copies the outputs into UI properties; callbacks write the inputs. All of the UI is `ui/app.slint`, compiled by `build.rs`. It is built from custom components (no std widgets) with a global `Theme` whose `burn` property chars the colours after an explosion. The cockpit and the engine view are both always instantiated and switched with `visible`, because `AppWindow` reads the engine view's size (`scene-width`/`scene-height`) for rendering.
+- **UI thread** (`src/main.rs`, Slint): a 16 ms timer copies the outputs into UI properties; callbacks write the inputs. The same timer polls game controllers (`src/gamepad.rs`, gilrs); each pedal gets the larger of the keyboard (0 or 1) and the controller (analog), see `PedalInput`. All of the UI is `ui/app.slint`, compiled by `build.rs`. It is built from custom components (no std widgets) with a global `Theme` whose `burn` property chars the colours after an explosion. The cockpit and the engine view are both always instantiated and switched with `visible`, because `AppWindow` reads the engine view's size (`scene-width`/`scene-height`) for rendering.
 
 ### Engines
 

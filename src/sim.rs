@@ -120,9 +120,9 @@ impl Sim {
             self.shift(shifts.signum());
         }
 
-        let gas = sh.gas.load(Relaxed);
-        let clutch = sh.clutch.load(Relaxed);
-        let brake = sh.brake.load(Relaxed);
+        let gas = sh.gas.load().clamp(0.0, 1.0);
+        let clutch = sh.clutch.load().clamp(0.0, 1.0);
+        let brake = sh.brake.load().clamp(0.0, 1.0);
         let vol = sh.volume.load();
         for frame in out.chunks_mut(channels.max(1)) {
             let inp = self.step(gas, clutch, brake);
@@ -203,7 +203,8 @@ impl Sim {
         }
     }
 
-    fn step(&mut self, gas: bool, clutch_key: bool, brake_key: bool) -> SynthInput {
+    /// One sample of simulation, with the pedal positions the driver asks for (0..1).
+    fn step(&mut self, gas: f32, clutch: f32, brake: f32) -> SynthInput {
         // Everything below runs in simulation time; slow motion shrinks the step.
         let dt = self.dt * self.scale;
         self.time += dt as f64;
@@ -211,10 +212,10 @@ impl Sim {
         let s = &mut self.st;
 
         // Pedals move at finite speed and follow the driver in real time, also in slow motion.
-        // The clutch comes up slowly through the friction zone,
-        // which makes smooth starts possible with an on/off key.
-        s.throttle = approach(s.throttle, if gas { 1.0 } else { 0.0 }, 7.0, 9.0, self.dt);
-        let c_rate = if clutch_key {
+        // A clutch let go completely comes up slowly through the friction zone, which makes
+        // smooth starts possible with an on/off key; a clutch held partly follows the driver.
+        s.throttle = approach(s.throttle, gas, 7.0, 9.0, self.dt);
+        let c_rate = if clutch > 0.0 {
             9.0
         } else if s.clutch > 0.78 {
             5.0
@@ -223,8 +224,8 @@ impl Sim {
         } else {
             5.0
         };
-        s.clutch = approach(s.clutch, if clutch_key { 1.0 } else { 0.0 }, c_rate, c_rate, self.dt);
-        s.brake = approach(s.brake, if brake_key { 1.0 } else { 0.0 }, 4.0, 7.0, self.dt);
+        s.clutch = approach(s.clutch, clutch, c_rate, c_rate, self.dt);
+        s.brake = approach(s.brake, brake, 4.0, 7.0, self.dt);
 
         let rpm = s.omega * RAD_TO_RPM;
 
@@ -441,12 +442,12 @@ mod tests {
             assert!((idle - spec.idle_rpm).abs() < 0.12 * spec.idle_rpm, "{}: idle at {idle}", spec.name.en);
 
             // Launch in first gear and run through the gears.
-            r.sh.clutch.store(true, Relaxed);
+            r.sh.clutch.store(1.0);
             r.run(0.3);
             r.sh.shift.store(1, Relaxed);
-            r.sh.gas.store(true, Relaxed);
+            r.sh.gas.store(1.0);
             r.run(0.3);
-            r.sh.clutch.store(false, Relaxed);
+            r.sh.clutch.store(0.0);
             // Up to 40 % of the load's gauge: 100 km/h or so for a car.
             let gauge = spec.load.gauge();
             let target = 0.4 * gauge.max;
@@ -463,13 +464,13 @@ mod tests {
                 let engaged = r.sh.clutch_pos.load() < 0.02;
                 if engaged && r.rpm() > 0.95 * spec.redline_rpm && gear < spec.gearbox.gears.len() {
                     gas_rms = r.take_rms();
-                    r.sh.gas.store(false, Relaxed);
-                    r.sh.clutch.store(true, Relaxed);
+                    r.sh.gas.store(0.0);
+                    r.sh.clutch.store(1.0);
                     r.run(0.15);
                     r.sh.shift.store(1, Relaxed);
                     r.run(0.1);
-                    r.sh.clutch.store(false, Relaxed);
-                    r.sh.gas.store(true, Relaxed);
+                    r.sh.clutch.store(0.0);
+                    r.sh.gas.store(1.0);
                 }
             }
             let reached = r.reading();
@@ -494,12 +495,12 @@ mod tests {
     fn brake_in_gear_stalls() {
         let mut r = Run::new(5);
         r.run(3.0);
-        r.sh.clutch.store(true, Relaxed);
+        r.sh.clutch.store(1.0);
         r.run(0.3);
         r.sh.shift.store(1, Relaxed);
         r.run(0.1);
-        r.sh.brake.store(true, Relaxed);
-        r.sh.clutch.store(false, Relaxed);
+        r.sh.brake.store(1.0);
+        r.sh.clutch.store(0.0);
         r.run(3.0);
         assert_eq!(r.sh.state.load(Relaxed), EngineState::Stalled as i32);
     }
@@ -512,7 +513,7 @@ mod tests {
             let mut r = Run::new(idx);
             r.sh.limiter_on.store(false, Relaxed);
             r.run(3.0);
-            r.sh.gas.store(true, Relaxed);
+            r.sh.gas.store(1.0);
             let mut last = Vec::new();
             while r.sh.state.load(Relaxed) != EngineState::Blown as i32 {
                 assert!(r.t < 20.0, "{} never reached {} rpm (stuck at {})", spec.name.en, spec.critical_rpm(), r.rpm());
@@ -521,7 +522,7 @@ mod tests {
                 last.push(r.take_rms());
             }
             let engine_rms = last.iter().rev().take(6).sum::<f32>() / 6.0;
-            r.sh.gas.store(false, Relaxed);
+            r.sh.gas.store(0.0);
             r.run(0.5);
             let boom_rms = r.take_rms();
             r.run(1.5);
@@ -546,7 +547,7 @@ mod tests {
         let crit = r.sim.spec().critical_rpm();
         r.sh.limiter_on.store(false, Relaxed);
         r.run(3.0);
-        r.sh.gas.store(true, Relaxed);
+        r.sh.gas.store(1.0);
         while r.rpm() < crit {
             assert!(r.t < 20.0, "never reached {crit} rpm");
             r.run(0.01);
@@ -563,7 +564,7 @@ mod tests {
     fn money_shift_blows_the_engine() {
         let mut r = Run::new(5);
         r.run(3.0);
-        r.sh.clutch.store(true, Relaxed);
+        r.sh.clutch.store(1.0);
         r.run(0.3);
         r.sh.shift.store(4, Relaxed);
         r.run(0.1);
@@ -571,7 +572,7 @@ mod tests {
         r.sim.st.w_out = 200.0 / r.sim.spec().load.reading(1.0);
         r.sh.shift.store(-3, Relaxed);
         r.run(0.1);
-        r.sh.clutch.store(false, Relaxed);
+        r.sh.clutch.store(0.0);
         // The clutch takes about a second to bite, then the engine holds out for a moment.
         r.run(2.0);
         assert_eq!(r.sh.state.load(Relaxed), EngineState::Blown as i32);
@@ -591,13 +592,13 @@ mod tests {
         assert!((r.rpm() - 650.0).abs() < 80.0, "idle in slow motion at {}", r.rpm());
 
         // The pedal follows in real time, the engine revs up 20 times slower.
-        r.sh.gas.store(true, Relaxed);
+        r.sh.gas.store(1.0);
         r.run(0.3);
         assert!(r.sh.throttle_pos.load() > 0.99, "gas pedal slowed down");
-        r.sh.clutch.store(true, Relaxed);
+        r.sh.clutch.store(1.0);
         r.run(0.2);
         assert!(r.sh.clutch_pos.load() > 0.99, "clutch pedal slowed down");
-        r.sh.clutch.store(false, Relaxed);
+        r.sh.clutch.store(0.0);
         r.run(0.7);
         assert!(r.rpm() < 2000.0, "revved too fast in slow motion: {}", r.rpm());
     }

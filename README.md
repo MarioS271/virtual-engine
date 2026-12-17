@@ -51,12 +51,29 @@ The layout is made for two hands on a 60% keyboard.
 
 In the engine view, dragging with the mouse rotates the camera, the scroll wheel zooms and a double-click resets the view.
 
+### Game controller
+
+Any common game controller works (Xbox, PlayStation, Switch Pro, 8BitDo and others), on Linux, Windows and macOS. Triggers and sticks are analog: the pedals go exactly as far as you press them, so you can hold the throttle at half or slip the clutch by hand. Keyboard and controller work at the same time.
+
+| Control | Action |
+|---|---|
+| Right trigger | Throttle |
+| Left trigger | Brake |
+| Left stick down | Clutch |
+| Right stick up / down | Throttle / brake (for controllers without analog triggers) |
+| Right / left bumper | Shift up / down |
+| D-pad up / down | Shift up / down |
+| D-pad left / right | Slow motion slower / faster |
+| Start | Ignition on / off |
+| Select (Back, View, Share) | Fit a new engine |
+| Y (triangle) | Switch between cockpit and engine view |
+
 ## Download
 
 Ready-to-run builds for Linux (x86_64), Windows (x86_64) and macOS (Apple Silicon) are on the [Releases](https://github.com/MarioS271/virtual-engine/releases) page. Every state of `main` is published there automatically; the top release is the newest.
 
 - **Windows:** unpack the zip and run `virtual-engine.exe`.
-- **Linux:** unpack the archive and run `./virtual-engine`. It needs the ALSA library (`libasound2`), which most systems already have.
+- **Linux:** unpack the archive and run `./virtual-engine`. It needs the ALSA and udev libraries (`libasound2`, `libudev1`), which most systems already have.
 - **macOS:** unpack the archive. The program is not signed; before the first start, run `xattr -d com.apple.quarantine virtual-engine` once in the unpacked folder, then run `./virtual-engine`.
 
 ## Building and running
@@ -64,7 +81,7 @@ Ready-to-run builds for Linux (x86_64), Windows (x86_64) and macOS (Apple Silico
 Requirements:
 
 - Rust 1.95 or newer
-- On Linux, the ALSA development files, e.g. `sudo apt install libasound2-dev` (Debian/Ubuntu) or `sudo dnf install alsa-lib-devel` (Fedora)
+- On Linux, the ALSA and udev development files, e.g. `sudo apt install libasound2-dev libudev-dev` (Debian/Ubuntu) or `sudo dnf install alsa-lib-devel systemd-devel` (Fedora)
 - For the 3D view, a graphics card with Vulkan, Metal, DirectX 12 or OpenGL ES. Without one, the engine view shows a notice and everything else works normally.
 
 ```sh

@@ -55,9 +55,11 @@ impl TurboSound {
 #[derive(Default)]
 pub struct Shared {
     // Inputs (UI -> simulation)
-    pub gas: AtomicBool,
-    pub clutch: AtomicBool,
-    pub brake: AtomicBool,
+    /// Pedal positions the driver asks for, 0..1 (1 = pressed fully). Keys ask for 0 or 1,
+    /// the analog triggers and sticks of a game controller for anything in between.
+    pub gas: AtomicF32,
+    pub clutch: AtomicF32,
+    pub brake: AtomicF32,
     /// Pending gear changes: +1 per upshift request, -1 per downshift request.
     pub shift: AtomicI32,
     /// Set by the UI to start or stop the engine.

@@ -1,6 +1,7 @@
 mod audio;
 mod dsp;
 mod engines;
+mod gamepad;
 mod i18n;
 mod load;
 mod model3d;
@@ -10,6 +11,7 @@ mod sim;
 mod synth;
 mod view3d;
 
+use gamepad::{Gamepads, PadAction, Pedals};
 use i18n::Lang;
 use shared::Shared;
 use slint::{GraphicsAPI, ModelRc, RenderingState, SharedString, Timer, TimerMode, VecModel};
@@ -85,13 +87,33 @@ fn ui_text(lang: Lang) -> UiText {
     }
 }
 
-/// The hint for a `Hint` code from the simulation, empty for none.
-fn hint_text(code: u32, lang: Lang) -> &'static str {
-    match code {
-        1 => lang.pick("Kupplung treten (Shift), um zu schalten", "Press the clutch (Shift) to change gear"),
-        2 => lang.pick("Motor abgewürgt · E zum Starten", "Engine stalled · E to start"),
-        3 => lang.pick("Zum Starten Kupplung treten oder Leerlauf einlegen", "Press the clutch or select neutral to start"),
-        4 => lang.pick("Motorschaden · R für einen neuen Motor", "Engine blown · R for a new engine"),
+/// Pedal positions asked for by the keyboard (0 or 1) and by game controllers; the
+/// simulation gets the larger of the two.
+#[derive(Default)]
+struct PedalInput {
+    keys: Pedals,
+    pads: Pedals,
+}
+
+impl PedalInput {
+    fn publish(&self, shared: &Shared) {
+        shared.gas.store(self.keys.gas.max(self.pads.gas));
+        shared.clutch.store(self.keys.clutch.max(self.pads.clutch));
+        shared.brake.store(self.keys.brake.max(self.pads.brake));
+    }
+}
+
+/// The hint for a `Hint` code from the simulation, empty for none. `pad` names the controls
+/// of a game controller instead of keys.
+fn hint_text(code: u32, lang: Lang, pad: bool) -> &'static str {
+    match (code, pad) {
+        (1, false) => lang.pick("Kupplung treten (Shift), um zu schalten", "Press the clutch (Shift) to change gear"),
+        (1, true) => lang.pick("Kupplung treten (linker Stick nach unten), um zu schalten", "Press the clutch (left stick down) to change gear"),
+        (2, false) => lang.pick("Motor abgewürgt · E zum Starten", "Engine stalled · E to start"),
+        (2, true) => lang.pick("Motor abgewürgt · Start zum Starten", "Engine stalled · Start to start"),
+        (3, _) => lang.pick("Zum Starten Kupplung treten oder Leerlauf einlegen", "Press the clutch or select neutral to start"),
+        (4, false) => lang.pick("Motorschaden · R für einen neuen Motor", "Engine blown · R for a new engine"),
+        (4, true) => lang.pick("Motorschaden · Select für einen neuen Motor", "Engine blown · Select for a new engine"),
         _ => "",
     }
 }
@@ -177,18 +199,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Code of the hint on screen, 0 for none; the language switch translates it.
     let hint_shown = Rc::new(Cell::new(0u32));
+    // The driver last used a game controller rather than the keyboard; hints name its controls.
+    let pad_used = Rc::new(Cell::new(false));
+    let pedals = Rc::new(RefCell::new(PedalInput::default()));
     ui.on_language_changed({
         let ui = ui.as_weak();
         let specs = specs.clone();
         let shared = shared.clone();
         let lang = lang.clone();
         let hint_shown = hint_shown.clone();
+        let pad_used = pad_used.clone();
         move |i| {
             let Some(ui) = ui.upgrade() else { return };
             lang.set(Lang::ALL[(i as usize).min(Lang::ALL.len() - 1)]);
             let engine = shared.engine.load(Relaxed).min(specs.len() - 1);
             show_language(&ui, lang.get(), &specs, engine, audio_error.as_deref());
-            ui.set_hint(hint_text(hint_shown.get(), lang.get()).into());
+            ui.set_hint(hint_text(hint_shown.get(), lang.get(), pad_used.get()).into());
         }
     });
 
@@ -215,6 +241,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_control({
         let shared = shared.clone();
         let held = held.clone();
+        let pedals = pedals.clone();
+        let pad_used = pad_used.clone();
         move |name, pressed| {
             let fresh = if pressed {
                 held.borrow_mut().insert(name.clone())
@@ -222,10 +250,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 held.borrow_mut().remove(&name);
                 false
             };
+            if pressed {
+                pad_used.set(false);
+            }
+            let pos = if pressed { 1.0 } else { 0.0 };
+            let mut p = pedals.borrow_mut();
             match name.as_str() {
-                "gas" => shared.gas.store(pressed, Relaxed),
-                "clutch" => shared.clutch.store(pressed, Relaxed),
-                "brake" => shared.brake.store(pressed, Relaxed),
+                "gas" => p.keys.gas = pos,
+                "clutch" => p.keys.clutch = pos,
+                "brake" => p.keys.brake = pos,
                 "up" if fresh => {
                     shared.shift.fetch_add(1, Relaxed);
                 }
@@ -236,6 +269,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "repair" if fresh => shared.repair.store(true, Relaxed),
                 _ => {}
             }
+            p.publish(&shared);
         }
     });
 
@@ -267,11 +301,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     ui.on_release_all({
         let shared = shared.clone();
+        let pedals = pedals.clone();
         move || {
             held.borrow_mut().clear();
-            shared.gas.store(false, Relaxed);
-            shared.clutch.store(false, Relaxed);
-            shared.brake.store(false, Relaxed);
+            let mut p = pedals.borrow_mut();
+            p.keys = Pedals::default();
+            p.publish(&shared);
         }
     });
 
@@ -343,6 +378,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    let mut gamepads = Gamepads::new().map_err(|err| eprintln!("Controller nicht verfügbar: {err}")).ok();
+    let mut pad_actions = Vec::new();
+
     let timer = Timer::default();
     let last_hint = Cell::new(0u32);
     let hint_since = Cell::new(None::<Instant>);
@@ -353,9 +391,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let specs = specs.clone();
         let lang = lang.clone();
         let hint_shown = hint_shown.clone();
+        let pad_used = pad_used.clone();
         move || {
             let Some(ui) = ui.upgrade() else { return };
             let lang = lang.get();
+
+            if let Some(pads) = gamepads.as_mut() {
+                let pos = pads.poll(&mut pad_actions);
+                let mut p = pedals.borrow_mut();
+                if pos != p.pads {
+                    if pos != Pedals::default() {
+                        pad_used.set(true);
+                    }
+                    p.pads = pos;
+                    p.publish(&shared);
+                }
+                for action in pad_actions.drain(..) {
+                    pad_used.set(true);
+                    match action {
+                        PadAction::ShiftUp => _ = shared.shift.fetch_add(1, Relaxed),
+                        PadAction::ShiftDown => _ = shared.shift.fetch_sub(1, Relaxed),
+                        PadAction::Ignition => shared.ignition.store(true, Relaxed),
+                        PadAction::Repair => shared.repair.store(true, Relaxed),
+                        PadAction::ToggleView => ui.set_view(1 - ui.get_view()),
+                        PadAction::Slower | PadAction::Faster => {
+                            let step = ui.get_time_step() + if matches!(action, PadAction::Slower) { 1 } else { -1 };
+                            ui.set_time_step(step.clamp(0, TIME_SCALES.len() as i32 - 1));
+                            ui.invoke_time_changed();
+                        }
+                    }
+                }
+            }
+
             let spec = &specs[shared.engine.load(Relaxed).min(specs.len() - 1)];
             ui.set_rpm(shared.rpm.load());
             ui.set_output(spec.load.reading(shared.out_speed.load()));
@@ -381,7 +448,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 last_hint.set(seq);
                 hint_since.set(Some(Instant::now()));
                 hint_shown.set(shared.hint_code.load(Relaxed));
-                ui.set_hint(hint_text(hint_shown.get(), lang).into());
+                ui.set_hint(hint_text(hint_shown.get(), lang, pad_used.get()).into());
             } else if hint_since.get().is_some_and(|t| t.elapsed() > HINT_DURATION) {
                 hint_since.set(None);
                 hint_shown.set(0);
