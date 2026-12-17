@@ -1242,7 +1242,8 @@ component MotorView inherits Rectangle {
 
         Text {
             visible: root.has-3d;
-            text: "Ziehen: drehen  ·  Mausrad: zoomen  ·  Doppelklick: Ansicht zurücksetzen";
+            // One instruction per line, so the hint stays narrow and clear of the engine.
+            text: "Ziehen: drehen\nMausrad: zoomen\nDoppelklick: Ansicht zurücksetzen";
             color: Theme.muted.with-alpha(0.7);
             font-size: 11px;
         }
