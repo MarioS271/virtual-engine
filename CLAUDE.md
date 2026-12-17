@@ -40,7 +40,7 @@ Each cylinder emits an exhaust pulse when the synth's crank angle passes its fir
 - pedals move at real-time rates
 - each exhaust pulse keeps its real duration and pitch (`dtheta_real`)
 - events that unfold over time (blow-off, surge, gear grind, explosion) slow down via `Synth::set_time_scale`
-- airflow noises (wind, road, intake roar) follow the apparent air speed, so they get quieter and duller rather than lower-pitched
+- airflow noises (wind, road) follow the apparent air speed, so they get quieter and duller rather than lower-pitched
 
 Keep these rules when adding sounds or physics.
 

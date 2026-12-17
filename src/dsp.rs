@@ -49,11 +49,6 @@ impl Biquad {
         Self::from_coefs(alpha, 0.0, -alpha, 1.0 + alpha, -2.0 * c, 1.0 - alpha)
     }
 
-    /// Takes over the coefficients of `other` and keeps the filter state.
-    pub fn retune(&mut self, other: Biquad) {
-        *self = Biquad { z1: self.z1, z2: self.z2, ..other };
-    }
-
     #[inline]
     pub fn process(&mut self, x: f32) -> f32 {
         let y = self.b0 * x + self.z1;

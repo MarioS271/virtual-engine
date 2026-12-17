@@ -5,7 +5,7 @@
 //! pulses travel through their header (a delay) into an exhaust pipe, modelled as a waveguide
 //! with a reflecting open end, and then through a muffler. Dual exhausts are panned left and
 //! right, which keeps the uneven per-bank firing of a crossplane V8 audible as its rumble.
-//! On top come intake noise, mechanical clatter, turbo whistle with blow-off or compressor
+//! On top come mechanical clatter, turbo whistle with blow-off or compressor
 //! surge ("flutter"), overrun pops, starter motor, gear grind, gearbox whine, wind and road
 //! noise, and the explosion when the engine overrevs.
 //!
@@ -13,8 +13,7 @@
 //! keeps its real duration and every resonance its real pitch: one firing still sounds like a
 //! real bang. Events that unfold over time (blow-off, surge, gear grind, explosion) slow down
 //! with the simulation. Wind and road noise follow the speed at which the world passes by in
-//! slow motion, and the intake roar follows the speed of the air the engine draws in; both get
-//! quieter and softer, like a gentler airflow.
+//! slow motion, so they get quieter and softer, like a gentler airflow.
 
 use crate::dsp::{Biquad, DcBlock, OnePole, Rng};
 use crate::engines::EngineSpec;
@@ -106,8 +105,7 @@ pub struct Synth {
     clat_decay: f32,
     pop_decay: f32,
     clat_hp: Biquad,
-    intake: Biquad,
-    intake_ctr: u32,
+    retune_ctr: u32,
     wind: OnePole,
     road: OnePole,
     whistle_ph: f32,
@@ -220,8 +218,7 @@ impl Synth {
             clat_decay: (-1.0 / (0.0015 * fs)).exp(),
             pop_decay: (-1.0 / (0.006 * fs)).exp(),
             clat_hp: Biquad::highpass(fs, 1500.0, 0.7),
-            intake: Biquad::bandpass(fs, 400.0, 1.4),
-            intake_ctr: 0,
+            retune_ctr: 0,
             wind: OnePole::new(fs, 600.0),
             road: OnePole::new(fs, 120.0),
             whistle_ph: 0.0,
@@ -272,7 +269,7 @@ impl Synth {
         let n = (0.5 * self.fs) as usize;
         let mut acc = 0.0;
         for k in 0..n {
-            let (l, r, _) = self.exhaust(&inp);
+            let (l, r) = self.exhaust(&inp);
             let (l, r) = (dc_l.process(l), dc_r.process(r));
             if k > n / 2 {
                 acc += 0.5 * (l * l + r * r);
@@ -325,10 +322,9 @@ impl Synth {
         self.grind_env = 1.0;
     }
 
-    fn exhaust(&mut self, i: &SynthInput) -> (f32, f32, f32) {
+    fn exhaust(&mut self, i: &SynthInput) -> (f32, f32) {
         let prev = self.crank;
         let next = prev + i.dtheta;
-        let mut env_sum = 0.0;
         for c in self.cyls.iter_mut() {
             let mut f = c.fire;
             if f < prev {
@@ -351,7 +347,6 @@ impl Synth {
             let x = c.age / self.pulse_deg;
             if x < 10.0 {
                 let e = x * (1.0 - x).exp();
-                env_sum += e;
                 let v = c.amp * e * (1.0 + self.roughness * self.rng.bipolar());
                 self.pipes[c.pipe].ring[(self.ring_pos + c.delay) & RING_MASK] += v;
             }
@@ -383,7 +378,7 @@ impl Synth {
             r += o * p.pan_r;
         }
         self.ring_pos = (self.ring_pos + 1) & RING_MASK;
-        (l * self.gain, r * self.gain, env_sum)
+        (l * self.gain, r * self.gain)
     }
 
     /// Explosion: a falling low thump, the blast itself, a long rumble and debris hitting metal.
@@ -413,7 +408,7 @@ impl Synth {
 
     pub fn sample(&mut self, i: &SynthInput) -> (f32, f32) {
         let fs = self.fs;
-        let (ex_l, ex_r, env) = self.exhaust(i);
+        let (ex_l, ex_r) = self.exhaust(i);
 
         // Mechanical clatter: valvetrain and injectors, diesel knock.
         let mut clat = 0.0;
@@ -423,18 +418,7 @@ impl Synth {
         }
         let mech = self.clat_hp.process(self.rng.bipolar()) * clat * self.clatter * 0.35;
 
-        // Intake roar, pulsing with the cylinders. Its strength and brightness follow the speed
-        // of the intake air, which in slow motion flows as slowly as everything else.
-        let flow = i.rpm_frac * self.scale;
-        if self.intake_ctr == 0 {
-            let f = 180.0 + 1100.0 * flow.min(1.2);
-            self.intake.retune(Biquad::bandpass(fs, f, 1.4));
-        }
-        self.intake_ctr = (self.intake_ctr + 1) % 32;
-        let intake_amp = 0.5 * i.load.max(0.05) * (0.15 + flow) * self.scale.powf(0.35) * (0.6 + 0.4 * env.min(1.5));
-        let intake = self.intake.process(self.rng.bipolar()) * intake_amp * if i.rpm > 50.0 { 1.0 } else { 0.0 };
-
-        let mut extra = mech + intake;
+        let mut extra = mech;
 
         if self.turbo {
             let f = 1800.0 + 7500.0 * i.boost;
@@ -487,10 +471,11 @@ impl Synth {
 
         // In slow motion the air passes as slowly as everything else.
         let v = i.speed * self.scale;
-        if self.intake_ctr == 1 {
+        if self.retune_ctr == 0 {
             // Slower air sounds softer: less hiss, more whoosh.
             self.wind.retune(fs, 200.0 + 400.0 * (v / 50.0).min(1.0));
         }
+        self.retune_ctr = (self.retune_ctr + 1) % 32;
         let sp = (v / 60.0).min(1.6);
         let wind = self.wind.process(self.rng.bipolar()) * 0.35 * sp * sp;
         let road = self.road.process(self.rng.bipolar()) * 0.5 * sp;
