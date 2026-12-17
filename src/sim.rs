@@ -11,10 +11,15 @@ use std::sync::atomic::Ordering::Relaxed;
 const RAD_TO_RPM: f32 = 60.0 / TAU;
 const RAD_TO_DEG: f32 = 180.0 / PI;
 
-/// Clutch pedal position (1 = pressed) to engagement (1 = fully closed), soft around the bite point.
+/// Clutch pedal position at which the clutch starts to bite.
+const BITE: f32 = 0.85;
+
+/// Clutch pedal position (1 = pressed) to engagement (1 = fully closed). The plate's cushion
+/// springs make it bite gently at first: the first third of the travel past the bite point
+/// passes only a few percent of the clutch's capacity, so it can be slipped to pull away.
 fn engagement(pedal: f32) -> f32 {
-    let t = ((0.78 - pedal) / 0.62).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
+    let t = ((BITE - pedal) / (BITE - 0.05)).clamp(0.0, 1.0);
+    t * t * t
 }
 
 fn approach(x: f32, target: f32, up: f32, down: f32, dt: f32) -> f32 {
@@ -105,6 +110,12 @@ impl Quickshift {
     }
 }
 
+/// Gains of the idle speed control, throttle per relative speed error (and per second).
+const IDLE_KP: f32 = 1.5;
+const IDLE_KI: f32 = 0.6;
+/// Idle speed relative to the normal one while the clutch slips to pull away.
+const ANTI_STALL: f32 = 1.25;
+
 /// Simulation seconds an engine survives just past its critical speed.
 const FAILURE_DELAY: f32 = 0.6;
 
@@ -181,9 +192,10 @@ impl Sim {
         let gas = sh.gas.load().clamp(0.0, 1.0);
         let clutch = sh.clutch.load().clamp(0.0, 1.0);
         let brake = sh.brake.load().clamp(0.0, 1.0);
+        let clutch_by_key = sh.clutch_by_key.load(Relaxed);
         let vol = sh.volume.load();
         for frame in out.chunks_mut(channels.max(1)) {
-            let inp = self.step(gas, clutch, brake);
+            let inp = self.step(gas, clutch, brake, clutch_by_key);
             let (l, r) = self.synth.sample(&inp);
             if frame.len() == 1 {
                 frame[0] = 0.5 * (l + r) * vol;
@@ -280,7 +292,8 @@ impl Sim {
     }
 
     /// One sample of simulation, with the pedal positions the driver asks for (0..1).
-    fn step(&mut self, gas: f32, clutch: f32, brake: f32) -> SynthInput {
+    /// `clutch_by_key`: the clutch is worked by a key (0 or 1) rather than an analog control.
+    fn step(&mut self, gas: f32, clutch: f32, brake: f32, clutch_by_key: bool) -> SynthInput {
         // Everything below runs in simulation time; slow motion shrinks the step.
         let dt = self.dt * self.scale;
         self.time += dt as f64;
@@ -288,17 +301,21 @@ impl Sim {
         let s = &mut self.st;
 
         // Pedals move at finite speed and follow the driver in real time, also in slow motion.
-        // A clutch let go completely comes up slowly through the friction zone, which makes
-        // smooth starts possible with an on/off key; a clutch held partly follows the driver.
+        // An analog clutch follows the driver. A clutch key let go comes up quickly, except
+        // when pulling away in first gear: then it comes up slowly through the friction zone,
+        // which makes smooth starts possible with an on/off key. Without gas it lingers where
+        // it starts to bite, as a driver's foot would: it waits while the engine bogs down and
+        // comes up once the car rolls.
         s.throttle = approach(s.throttle, gas, 7.0, 9.0, self.dt);
-        let c_rate = if clutch > 0.0 {
+        let pulling_away = s.gear == 1 && s.w_out * e.gearbox.ratio(1) * RAD_TO_RPM < e.idle_rpm;
+        let c_rate = if !clutch_by_key || clutch > 0.0 {
             9.0
-        } else if s.clutch > 0.78 {
+        } else if !pulling_away || s.clutch > BITE || s.clutch < 0.12 {
             5.0
-        } else if s.clutch > 0.12 {
-            1.3
+        } else if gas < 0.05 {
+            if s.omega * RAD_TO_RPM > 0.85 * e.idle_rpm { 0.3 } else { 0.0 }
         } else {
-            5.0
+            1.3
         };
         s.clutch = approach(s.clutch, clutch, c_rate, c_rate, self.dt);
         s.brake = approach(s.brake, brake, 4.0, 7.0, self.dt);
@@ -370,12 +387,18 @@ impl Sim {
             }
         }
 
-        // Idle speed control (PI), only while the driver is off the gas.
-        let err = (e.idle_rpm - rpm) / e.idle_rpm;
-        if s.running && s.throttle < 0.02 && !s.fuel_cut && err.abs() < 0.3 {
-            s.idle_i = (s.idle_i + err * 0.6 * dt).clamp(0.0, 0.35);
+        // Idle speed control (PI), only while the driver is off the gas. It also catches the
+        // engine when the clutch pulls it down, and while the clutch slips to pull away it
+        // raises the idle a little (anti-stall), so the car pulls away without gas.
+        let eng = engagement(s.clutch.max(s.clutch_auto));
+        let slipping = s.gear > 0 && eng > 0.0 && s.w_out * e.gearbox.ratio(s.gear) < 0.9 * s.omega;
+        let idle_target = e.idle_rpm * if slipping { ANTI_STALL } else { 1.0 };
+        let err = (idle_target - rpm) / e.idle_rpm;
+        if s.running && s.throttle < 0.02 && !s.fuel_cut && err > -0.3 && err < 0.6 {
+            s.idle_i = (s.idle_i + err * IDLE_KI * dt).clamp(0.0, 0.5);
         }
-        let idle_thr = if s.running { (s.idle_i + err * 1.5).clamp(0.0, 0.6) } else { 0.0 };
+        let kp = if slipping { IDLE_KP * 2.5 } else { IDLE_KP };
+        let idle_thr = if s.running { (s.idle_i + err * kp).clamp(0.0, if slipping { 1.0 } else { 0.9 }) } else { 0.0 };
         let plate = s.throttle.max(idle_thr).max(blip);
 
         // Rev limiter with hysteresis, and fuel cut on overrun.
@@ -417,7 +440,6 @@ impl Sim {
         };
 
         let load = &e.load;
-        let eng = engagement(s.clutch.max(s.clutch_auto));
 
         // Traction control: while the tyres spin (the clutch holds, but the engine runs ahead of
         // the wheels because they cannot take its torque), it takes torque away until they grip.
@@ -683,6 +705,65 @@ mod tests {
         }
     }
 
+    /// Every engine pulls away without gas: with the clutch key let go (it then comes up by
+    /// itself), and with an analog clutch let up evenly over two seconds. Let up within a tenth
+    /// of a second, the engine stalls.
+    #[test]
+    fn pulls_away_without_gas() {
+        let start = |idx: usize, by_key: bool| {
+            let mut r = Run::new(idx);
+            r.sh.clutch_by_key.store(by_key, Relaxed);
+            r.run(3.0);
+            r.sh.clutch.store(1.0);
+            r.run(0.3);
+            r.sh.shift.store(1, Relaxed);
+            r.run(0.2);
+            r
+        };
+        let let_up = |r: &mut Run, secs: f32| {
+            let steps = (secs / 0.01) as usize;
+            for k in 0..steps {
+                r.sh.clutch.store(1.0 - (k + 1) as f32 / steps as f32);
+                r.run(0.01);
+            }
+        };
+        for (idx, spec) in engines::all().iter().enumerate() {
+            for (how, by_key) in [("key", true), ("analog", false)] {
+                let mut r = start(idx, by_key);
+                if by_key {
+                    r.sh.clutch.store(0.0);
+                } else {
+                    let_up(&mut r, 2.0);
+                }
+                r.run(4.0);
+                assert_eq!(r.sh.state.load(Relaxed), EngineState::Running as i32, "{} stalled ({how})", spec.name.en);
+                let wheels = r.sh.out_speed.load() * spec.gearbox.ratio(1) * RAD_TO_RPM;
+                assert!(wheels > 0.8 * spec.idle_rpm, "{} did not pull away ({how}): wheels at {wheels} rpm", spec.name.en);
+            }
+        }
+
+        let mut r = start(5, false);
+        let_up(&mut r, 0.1);
+        r.run(3.0);
+        assert_eq!(r.sh.state.load(Relaxed), EngineState::Stalled as i32);
+    }
+
+    /// A clutch key let go comes up slowly only when pulling away in first gear; when changing
+    /// gear on the move it comes up quickly.
+    #[test]
+    fn key_clutch_is_slow_only_pulling_away() {
+        let mut r = Run::new(5);
+        r.run(3.0);
+        r.sh.clutch.store(1.0);
+        r.run(0.3);
+        r.sh.shift.store(2, Relaxed);
+        r.run(0.1);
+        r.sim.st.w_out = 60.0 / r.sim.spec().load.reading(1.0);
+        r.sh.clutch.store(0.0);
+        r.run(0.3);
+        assert!(r.sh.clutch_pos.load() < 0.01, "clutch still at {} after an upshift", r.sh.clutch_pos.load());
+    }
+
     #[test]
     fn brake_in_gear_stalls() {
         let mut r = Run::new(5);
@@ -891,4 +972,3 @@ mod tests {
         assert_ne!(r.sh.state.load(Relaxed), EngineState::Blown as i32);
     }
 }
-

@@ -62,6 +62,9 @@ pub struct Shared {
     pub gas: AtomicF32,
     pub clutch: AtomicF32,
     pub brake: AtomicF32,
+    /// The clutch was last pressed with a key rather than a controller. Let go when pulling
+    /// away in first gear, a key's clutch comes up through the bite point by itself.
+    pub clutch_by_key: AtomicBool,
     /// Pending gear changes: +1 per upshift request, -1 per downshift request.
     pub shift: AtomicI32,
     /// Set by the UI to start or stop the engine.
@@ -122,6 +125,7 @@ impl Shared {
         s.pops_on.store(true, Relaxed);
         s.limiter_on.store(true, Relaxed);
         s.traction_on.store(true, Relaxed);
+        s.clutch_by_key.store(true, Relaxed);
         s.turbo_sound.store(TurboSound::BlowOff as i32, Relaxed);
         s
     }

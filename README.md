@@ -18,6 +18,7 @@ Physics and sound run in the audio callback at 48 kHz on the same clock: each cy
 - **Options:** overrun pops, rev limiter, traction control, quickshifter, turbo sound (off, blow-off valve "Pssh", compressor surge "Stututu")
 - **Traction control** (on by default): when the tyres cannot take the engine's torque, it takes power away and lets them slip only a few percent, so the engine speed stays tied to the road speed. Switched off, a strong car spins its wheels up to the limiter while it is still slow.
 - **Quickshifter** (off by default): changes from one gear to another without the clutch. It opens and closes the clutch itself, cuts the ignition on upshifts and blips the throttle on downshifts. A gear change takes as long as the vehicle's gearbox: over half a second in the estate, 0.15 s in the hypercar, followed by a short rest before the next one. Every gear audibly clunks into place. It refuses a downshift that would push the engine past its limiter. Pulling away from neutral needs the clutch.
+- **Pulling away without gas** works as in a real car: let the clutch come up evenly over a second or two and the idle control holds the engine (raising the idle a little while the clutch slips). Let it come up too fast and the engine stalls. On the keyboard, releasing `Shift` when pulling away in first gear lets the clutch come up through the bite point by itself, lingering there without gas until the car rolls; in every other case it comes up quickly.
 - **Language:** English or German, switchable under Options. The app starts in English unless the system language is German (`LC_ALL`, `LC_MESSAGES` or `LANG`).
 - **Engine failure:** above the critical engine speed the engine holds out for a moment (a little over half a second, shorter the further over) and trembles more and more in the 3D view. If the speed drops back below in time, it recovers; otherwise it explodes. Valvetrain, headers, spark plugs, intake and shrapnel fly off in all directions and are missing from the engine afterwards, and the surface is charred. `R` fits a new engine.
 
@@ -58,7 +59,7 @@ In the engine view, dragging with the mouse rotates the camera, the scroll wheel
 
 ### Game controller
 
-Any common game controller works (Xbox, PlayStation, Switch Pro, 8BitDo and others), on Linux, Windows and macOS. Triggers and sticks are analog: the pedals go exactly as far as you press them, so you can hold the throttle at half or slip the clutch by hand. Keyboard and controller work at the same time.
+Any common game controller works (Xbox, PlayStation, Switch Pro, 8BitDo and others), on Linux, Windows and macOS. Triggers and sticks are analog: the pedals go exactly as far as you press them, so you can hold the throttle at half or slip the clutch by hand. To pull away without gas, let the left stick come back up evenly over a second or two. Keyboard and controller work at the same time.
 
 ![Controller layout: right trigger throttle, left trigger brake, left stick down clutch, bumpers and D-pad up and down shift, D-pad left and right slow motion, Start ignition, Select new engine, Y view](docs/controls-controller.svg)
 

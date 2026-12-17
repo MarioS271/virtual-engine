@@ -100,13 +100,21 @@ fn ui_text(lang: Lang) -> UiText {
 struct PedalInput {
     keys: Pedals,
     pads: Pedals,
+    /// The clutch was last pressed with the key rather than a controller.
+    clutch_by_key: bool,
 }
 
 impl PedalInput {
-    fn publish(&self, shared: &Shared) {
+    fn publish(&mut self, shared: &Shared) {
+        if self.keys.clutch > 0.0 {
+            self.clutch_by_key = true;
+        } else if self.pads.clutch > 0.0 {
+            self.clutch_by_key = false;
+        }
         shared.gas.store(self.keys.gas.max(self.pads.gas));
         shared.clutch.store(self.keys.clutch.max(self.pads.clutch));
         shared.brake.store(self.keys.brake.max(self.pads.brake));
+        shared.clutch_by_key.store(self.clutch_by_key, Relaxed);
     }
 }
 
