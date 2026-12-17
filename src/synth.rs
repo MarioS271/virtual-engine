@@ -1,7 +1,9 @@
 //! Procedural engine sound.
 //!
-//! Every cylinder emits an exhaust pressure pulse when its exhaust valve opens, timed on the
-//! simulated crank angle, so pitch and firing pattern follow the crankshaft exactly. The
+//! Every cylinder emits an exhaust pressure pulse when its exhaust valve (or a two-stroke's
+//! exhaust port) opens, timed on the simulated crank angle, so pitch and firing pattern follow
+//! the crankshaft exactly. A two-stroke at light load misses some firings ("four-stroking"),
+//! which gives it its irregular ring-ding. The
 //! pulses travel through their header (a delay) into an exhaust pipe, modelled as a waveguide
 //! with a reflecting open end, and then through a muffler. Dual exhausts are panned left and
 //! right, which keeps the uneven per-bank firing of a crossplane V8 audible as its rumble.
@@ -88,6 +90,9 @@ pub struct Synth {
     crank: f32,
     rng: Rng,
     min_dtheta: f32,
+    /// Crank degrees between two firings of one cylinder (720 four-stroke, 360 two-stroke).
+    period: f32,
+    two_stroke: bool,
 
     pulse_deg: f32,
     roughness: f32,
@@ -211,6 +216,8 @@ impl Synth {
             ring_pos: 0,
             crank: 0.0,
             rng: Rng::new(0x1234_5678),
+            period: spec.cycle_deg(),
+            two_stroke: spec.geometry.two_stroke,
             // Pulses always finish, even when the crank stops mid-pulse.
             min_dtheta: 60.0 * 6.0 / fs,
             pulse_deg: s.pulse_deg,
@@ -355,17 +362,20 @@ impl Synth {
         let next = prev + i.dtheta;
         for c in self.cyls.iter_mut() {
             let mut f = c.fire;
-            if f < prev {
-                f += 720.0;
+            while f < prev {
+                f += self.period;
             }
             if i.dtheta > 0.0 && f < next {
                 c.age = 0.0;
                 let jitter = 1.0 + self.rng.gauss() * (0.05 + 0.07 * (1.0 - i.rpm_frac).max(0.0));
-                let base = if i.combust { 0.25 + 0.75 * i.load } else { 0.09 };
+                // A two-stroke at light load does not scavenge well enough to fire every turn.
+                let misfire = self.two_stroke && self.rng.uniform() < (0.3 - i.load) * 2.0;
+                let burn = i.combust && !misfire;
+                let base = if burn { 0.25 + 0.75 * i.load } else { 0.09 };
                 // Radiated sound grows with gas velocity, so the engine gets louder with rpm.
                 let rpm_gain = (i.rpm_frac / 0.6).max(0.05).powf(0.25);
                 c.amp = base * c.gain * jitter * rpm_gain;
-                c.clat = if i.combust { 0.3 + 0.7 * i.load } else { 0.1 };
+                c.clat = if burn { 0.3 + 0.7 * i.load } else { 0.1 };
                 if i.pops > 0.0 && self.rng.uniform() < i.pops * 0.3 {
                     let bang = 0.5 + 0.8 * self.rng.uniform();
                     let p = &mut self.pipes[c.pipe];

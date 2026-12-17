@@ -79,13 +79,17 @@ pub struct Geometry {
     /// Pushrod engine with one camshaft in the block instead of overhead camshafts.
     pub pushrods: bool,
     pub diesel: bool,
+    /// Two-stroke: every cylinder fires once per turn, and the piston opens ports in the
+    /// cylinder wall instead of valves.
+    pub two_stroke: bool,
 }
 
 pub struct EngineSpec {
     pub name: Tr,
     pub layout: Tr,
     pub displacement_l: f32,
-    /// Cylinder numbers (1-based) in firing order. Firing is evenly spaced over 720°.
+    /// Cylinder numbers (1-based) in firing order. Firing is evenly spaced over one working
+    /// cycle (`cycle_deg`).
     pub firing_order: Vec<usize>,
     /// Exhaust pipe each cylinder (1-based numbering, index = cylinder - 1) feeds.
     pub pipe_of: Vec<usize>,
@@ -111,10 +115,16 @@ impl EngineSpec {
         self.firing_order.len()
     }
 
-    /// Crank angle in degrees (0..720) at which cylinder `cyl` (0-based) fires.
+    /// Crank degrees of one working cycle: two turns for a four-stroke, one for a two-stroke.
+    pub fn cycle_deg(&self) -> f32 {
+        if self.geometry.two_stroke { 360.0 } else { 720.0 }
+    }
+
+    /// Crank angle in degrees (0..`cycle_deg`) at which cylinder `cyl` (0-based) fires; it
+    /// fires again every `cycle_deg`.
     pub fn firing_angle(&self, cyl: usize) -> f32 {
         let pos = self.firing_order.iter().position(|&c| c == cyl + 1).unwrap();
-        pos as f32 * 720.0 / self.cylinders() as f32
+        pos as f32 * self.cycle_deg() / self.cylinders() as f32
     }
 
     pub fn torque_at(&self, rpm: f32) -> f32 {
@@ -198,7 +208,7 @@ pub fn all() -> Vec<EngineSpec> {
             limiter_rpm: 6400.0,
             inertia: 0.11,
             turbo: Some(Turbo { spool_start: 1200.0, spool_full: 2600.0, na_frac: 0.55, max_bar: 1.1 }),
-            geometry: Geometry { arrangement: Arrangement::Inline, bank: vec![0; 3], bore_mm: 71.9, stroke_mm: 82.0, valves_per_cyl: 4, pushrods: false, diesel: false },
+            geometry: Geometry { arrangement: Arrangement::Inline, bank: vec![0; 3], bore_mm: 71.9, stroke_mm: 82.0, valves_per_cyl: 4, pushrods: false, diesel: false, two_stroke: false },
             sound: Sound {
                 pulse_deg: 26.0, roughness: 0.35, pipes: vec![1.6], reflect: -0.5, muffler_hz: 950.0,
                 body_hz: 110.0, body_gain: 0.6, clatter: 0.08, pops: 0.1, volume: 0.8, stereo: 0.0, whine: 0.4,
@@ -219,7 +229,7 @@ pub fn all() -> Vec<EngineSpec> {
             limiter_rpm: 8300.0,
             inertia: 0.13,
             turbo: None,
-            geometry: Geometry { arrangement: Arrangement::Inline, bank: vec![0; 4], bore_mm: 86.0, stroke_mm: 86.0, valves_per_cyl: 4, pushrods: false, diesel: false },
+            geometry: Geometry { arrangement: Arrangement::Inline, bank: vec![0; 4], bore_mm: 86.0, stroke_mm: 86.0, valves_per_cyl: 4, pushrods: false, diesel: false, two_stroke: false },
             sound: Sound {
                 pulse_deg: 18.0, roughness: 0.3, pipes: vec![1.8], reflect: -0.55, muffler_hz: 1800.0,
                 body_hz: 140.0, body_gain: 0.5, clatter: 0.06, pops: 0.35, volume: 0.9, stereo: 0.0, whine: 0.5,
@@ -240,7 +250,7 @@ pub fn all() -> Vec<EngineSpec> {
             limiter_rpm: 4800.0,
             inertia: 0.20,
             turbo: Some(Turbo { spool_start: 1000.0, spool_full: 2000.0, na_frac: 0.45, max_bar: 1.4 }),
-            geometry: Geometry { arrangement: Arrangement::Inline, bank: vec![0; 4], bore_mm: 81.0, stroke_mm: 95.5, valves_per_cyl: 4, pushrods: false, diesel: true },
+            geometry: Geometry { arrangement: Arrangement::Inline, bank: vec![0; 4], bore_mm: 81.0, stroke_mm: 95.5, valves_per_cyl: 4, pushrods: false, diesel: true, two_stroke: false },
             sound: Sound {
                 pulse_deg: 12.0, roughness: 0.5, pipes: vec![2.0], reflect: -0.45, muffler_hz: 700.0,
                 body_hz: 90.0, body_gain: 0.8, clatter: 0.9, pops: 0.0, volume: 0.8, stereo: 0.0, whine: 0.3,
@@ -261,7 +271,7 @@ pub fn all() -> Vec<EngineSpec> {
             limiter_rpm: 7000.0,
             inertia: 0.17,
             turbo: Some(Turbo { spool_start: 2000.0, spool_full: 3400.0, na_frac: 0.5, max_bar: 1.2 }),
-            geometry: Geometry { arrangement: Arrangement::Boxer, bank: vec![0, 1, 0, 1], bore_mm: 99.5, stroke_mm: 79.0, valves_per_cyl: 4, pushrods: false, diesel: false },
+            geometry: Geometry { arrangement: Arrangement::Boxer, bank: vec![0, 1, 0, 1], bore_mm: 99.5, stroke_mm: 79.0, valves_per_cyl: 4, pushrods: false, diesel: false, two_stroke: false },
             sound: Sound {
                 pulse_deg: 24.0, roughness: 0.35, pipes: vec![2.2], reflect: -0.55, muffler_hz: 1100.0,
                 body_hz: 95.0, body_gain: 0.8, clatter: 0.07, pops: 0.4, volume: 1.0, stereo: 0.0, whine: 0.6,
@@ -282,7 +292,7 @@ pub fn all() -> Vec<EngineSpec> {
             limiter_rpm: 7200.0,
             inertia: 0.20,
             turbo: Some(Turbo { spool_start: 1300.0, spool_full: 2300.0, na_frac: 0.5, max_bar: 1.0 }),
-            geometry: Geometry { arrangement: Arrangement::Inline, bank: vec![0; 6], bore_mm: 82.0, stroke_mm: 94.6, valves_per_cyl: 4, pushrods: false, diesel: false },
+            geometry: Geometry { arrangement: Arrangement::Inline, bank: vec![0; 6], bore_mm: 82.0, stroke_mm: 94.6, valves_per_cyl: 4, pushrods: false, diesel: false, two_stroke: false },
             sound: Sound {
                 pulse_deg: 20.0, roughness: 0.25, pipes: vec![2.4, 2.5], reflect: -0.55, muffler_hz: 1300.0,
                 body_hz: 120.0, body_gain: 0.6, clatter: 0.05, pops: 0.5, volume: 1.0, stereo: 0.25, whine: 0.5,
@@ -304,7 +314,7 @@ pub fn all() -> Vec<EngineSpec> {
             limiter_rpm: 6800.0,
             inertia: 0.28,
             turbo: None,
-            geometry: Geometry { arrangement: Arrangement::V(90.0), bank: banks(8, |c| usize::from(c % 2 == 0)), bore_mm: 103.25, stroke_mm: 92.0, valves_per_cyl: 2, pushrods: true, diesel: false },
+            geometry: Geometry { arrangement: Arrangement::V(90.0), bank: banks(8, |c| usize::from(c % 2 == 0)), bore_mm: 103.25, stroke_mm: 92.0, valves_per_cyl: 2, pushrods: true, diesel: false, two_stroke: false },
             sound: Sound {
                 pulse_deg: 28.0, roughness: 0.3, pipes: vec![2.6, 2.9], reflect: -0.6, muffler_hz: 900.0,
                 body_hz: 80.0, body_gain: 0.9, clatter: 0.05, pops: 0.5, volume: 1.25, stereo: 0.6, whine: 0.4,
@@ -325,7 +335,7 @@ pub fn all() -> Vec<EngineSpec> {
             limiter_rpm: 9200.0,
             inertia: 0.14,
             turbo: None,
-            geometry: Geometry { arrangement: Arrangement::V(90.0), bank: banks(8, |c| usize::from(c > 4)), bore_mm: 86.5, stroke_mm: 83.0, valves_per_cyl: 4, pushrods: false, diesel: false },
+            geometry: Geometry { arrangement: Arrangement::V(90.0), bank: banks(8, |c| usize::from(c > 4)), bore_mm: 86.5, stroke_mm: 83.0, valves_per_cyl: 4, pushrods: false, diesel: false, two_stroke: false },
             sound: Sound {
                 pulse_deg: 16.0, roughness: 0.22, pipes: vec![1.9, 1.9], reflect: -0.5, muffler_hz: 2600.0,
                 body_hz: 160.0, body_gain: 0.4, clatter: 0.05, pops: 0.6, volume: 1.15, stereo: 0.5, whine: 0.8,
@@ -346,7 +356,7 @@ pub fn all() -> Vec<EngineSpec> {
             limiter_rpm: 9000.0,
             inertia: 0.22,
             turbo: None,
-            geometry: Geometry { arrangement: Arrangement::V(60.0), bank: banks(12, |c| usize::from(c > 6)), bore_mm: 95.0, stroke_mm: 76.4, valves_per_cyl: 4, pushrods: false, diesel: false },
+            geometry: Geometry { arrangement: Arrangement::V(60.0), bank: banks(12, |c| usize::from(c > 6)), bore_mm: 95.0, stroke_mm: 76.4, valves_per_cyl: 4, pushrods: false, diesel: false, two_stroke: false },
             sound: Sound {
                 pulse_deg: 13.0, roughness: 0.2, pipes: vec![2.2, 2.3], reflect: -0.5, muffler_hz: 2800.0,
                 body_hz: 170.0, body_gain: 0.35, clatter: 0.04, pops: 0.45, volume: 1.2, stereo: 0.4, whine: 0.7,
@@ -371,7 +381,7 @@ pub fn all() -> Vec<EngineSpec> {
             limiter_rpm: 9800.0,
             inertia: 0.3,
             turbo: None,
-            geometry: Geometry { arrangement: Arrangement::X(90.0), bank: banks(24, |c| (c - 1) / 6), bore_mm: 80.0, stroke_mm: 80.0, valves_per_cyl: 4, pushrods: false, diesel: false },
+            geometry: Geometry { arrangement: Arrangement::X(90.0), bank: banks(24, |c| (c - 1) / 6), bore_mm: 80.0, stroke_mm: 80.0, valves_per_cyl: 4, pushrods: false, diesel: false, two_stroke: false },
             sound: Sound {
                 pulse_deg: 11.0, roughness: 0.18, pipes: vec![2.4, 2.5], reflect: -0.5, muffler_hz: 3200.0,
                 body_hz: 180.0, body_gain: 0.3, clatter: 0.04, pops: 0.5, volume: 1.25, stereo: 0.45, whine: 0.8,
@@ -394,7 +404,7 @@ pub fn all() -> Vec<EngineSpec> {
             limiter_rpm: 2750.0,
             inertia: 0.35,
             turbo: None,
-            geometry: Geometry { arrangement: Arrangement::Radial, bank: vec![0; 7], bore_mm: 108.0, stroke_mm: 110.0, valves_per_cyl: 2, pushrods: true, diesel: false },
+            geometry: Geometry { arrangement: Arrangement::Radial, bank: vec![0; 7], bore_mm: 108.0, stroke_mm: 110.0, valves_per_cyl: 2, pushrods: true, diesel: false, two_stroke: false },
             sound: Sound {
                 pulse_deg: 32.0, roughness: 0.45, pipes: vec![1.2], reflect: -0.45, muffler_hz: 1600.0,
                 body_hz: 65.0, body_gain: 0.5, clatter: 0.25, pops: 0.5, volume: 1.2, stereo: 0.0, whine: 0.2,
@@ -405,6 +415,29 @@ pub fn all() -> Vec<EngineSpec> {
                 name: Tr::new("Holzpropeller", "Wooden propeller"), diameter: 1.3, blades: 2, inertia: 1.2, torque_ref: 600.0, rpm_ref: 2600.0,
                 brake_torque: 300.0, gauge_rpm: 3000.0,
             }),
+        },
+        EngineSpec {
+            name: Tr::new("Einzylinder 125 Zweitakt", "Single 125 Two-Stroke"),
+            layout: Tr::new("Einzylinder-Zweitakter, Membraneinlass, Resonanzauspuff", "Single-cylinder two-stroke, reed valve, expansion chamber"),
+            displacement_l: 0.125,
+            firing_order: vec![1],
+            pipe_of: vec![0],
+            header_m: vec![0.25],
+            // Weak low down, then the expansion chamber comes on song: the power band.
+            torque: vec![(1500.0, 7.0), (3000.0, 8.5), (5000.0, 10.5), (7000.0, 13.5), (8500.0, 19.0), (9500.0, 22.5), (10500.0, 22.0), (11250.0, 19.5), (12000.0, 15.0)],
+            idle_rpm: 1500.0,
+            redline_rpm: 11500.0,
+            limiter_rpm: 12000.0,
+            inertia: 0.008,
+            turbo: None,
+            geometry: Geometry { arrangement: Arrangement::Inline, bank: vec![0], bore_mm: 54.0, stroke_mm: 54.5, valves_per_cyl: 0, pushrods: false, diesel: false, two_stroke: true },
+            sound: Sound {
+                pulse_deg: 24.0, roughness: 0.45, pipes: vec![0.95], reflect: -0.65, muffler_hz: 2600.0,
+                body_hz: 240.0, body_gain: 0.35, clatter: 0.12, pops: 0.15, volume: 0.9, stereo: 0.0, whine: 0.35,
+            },
+            gearbox: Gearbox { gears: vec![2.5, 1.8, 1.45, 1.22, 1.07, 0.96], final_drive: 7.5, shift_s: 0.2 },
+            // Bike and rider.
+            load: Box::new(Car { name: Tr::new("Sportmotorrad", "Sport bike"), mass: 205.0, wheel_r: 0.3, cda: 0.38, crr: 0.015, traction: 0.75, gauge_kmh: 200.0 }),
         },
     ]
 }

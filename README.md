@@ -8,12 +8,12 @@ Physics and sound run in the audio callback at 48 kHz on the same clock: each cy
 
 - **Cockpit:** rev counter and a second gauge for whatever the gearbox drives (speedometer for a car, propeller speed for the aero engine), gear indicator with shift lights, boost gauge, pedal display
 - **Engine view (3D):**
-  - crankshaft, rods, pistons, valves, camshafts, headers and turbochargers, in sync with the sound
+  - crankshaft, rods, pistons, valves, camshafts, headers and turbochargers, in sync with the sound; for the two-stroke the ports, reed valve, carburettor and expansion chamber
   - combustion chamber with intake charge, spark and flame
   - headers that glow under load
   - flames from the tailpipes on overrun pops, also with the pop sound switched off
   - motion blur at high engine speed
-- **Ten engines**, each with its own gearbox, sound and load: a vehicle, or a propeller on a test stand
+- **Eleven engines**, each with its own gearbox, sound and load: a vehicle, or a propeller on a test stand
 - **Slow motion** down to 1/100: the simulation runs slower while every single firing pulse still sounds real. The pedals respond in real time.
 - **Options:** overrun pops, rev limiter, traction control, quickshifter, turbo sound (off, blow-off valve "Pssh", compressor surge "Stututu")
 - **Traction control** (on by default): when the tyres cannot take the engine's torque, it takes power away and lets them slip only a few percent, so the engine speed stays tied to the road speed. Switched off, a strong car spins its wheels up to the limiter while it is still slow.
@@ -36,6 +36,7 @@ Physics and sound run in the audio callback at 48 kHz on the same clock: each cy
 | V12 6.5 NA | V12 60° |
 | X24 9.6 NA | X, four banks of six cylinders at 90°, four rods on each crank pin; drives a monster hypercar |
 | Radial 7 7.0 Aero | Radial, 7 cylinders, air-cooled, master and articulated rods; drives a wooden propeller on a test stand through the gearbox |
+| Single 125 Two-Stroke | Single-cylinder two-stroke, reed valve, expansion chamber; fires every turn, with a narrow power band and an irregular "ring-ding" at light load; drives a sport bike |
 
 ## Controls
 

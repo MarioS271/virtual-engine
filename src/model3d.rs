@@ -4,9 +4,10 @@
 //! Coordinates are metres. The crankshaft lies on the Z axis with cylinder 1 towards +Z (the
 //! front, where the pulley sits) and the flywheel at the rear; Y points up.
 //!
-//! Every cylinder runs through its four-stroke cycle relative to its firing angle. The cycle is
-//! placed so that the exhaust valve opens exactly when the sound synthesis emits that
-//! cylinder's exhaust pulse, so picture and sound stay in step at any speed.
+//! Every cylinder runs through its four-stroke (or two-stroke) cycle relative to its firing
+//! angle. The cycle is placed so that the exhaust valve (or port) opens exactly when the sound
+//! synthesis emits that cylinder's exhaust pulse, so picture and sound stay in step at any
+//! speed.
 
 use crate::dsp::Rng;
 use crate::engines::{Arrangement, EngineSpec};
@@ -157,6 +158,10 @@ pub struct EngineModel {
     valves: usize,
     pushrods: bool,
     diesel: bool,
+    two_stroke: bool,
+    /// Cycle position at which the exhaust opens, and the length of the working cycle, degrees.
+    exhaust_opens: f32,
+    cycle_len: f32,
     z_front: f32,
     z_rear: f32,
     collectors: Vec<Collector>,
@@ -179,10 +184,6 @@ pub struct EngineModel {
 
 fn v3(p: Vec2, z: f32) -> Vec3 {
     Vec3::new(p.x, p.y, z)
-}
-
-fn wrap720(a: f32) -> f32 {
-    a.rem_euclid(720.0)
 }
 
 fn ang_dist(a: f32, b: f32) -> f32 {
@@ -221,6 +222,9 @@ fn lift(c: f32, open: f32) -> f32 {
 
 const EXHAUST_OPENS: f32 = 140.0;
 const INTAKE_OPENS: f32 = 340.0;
+/// A two-stroke's piston uncovers the exhaust port this far after top dead centre and covers
+/// it again as far before the next one.
+const PORT_OPENS: f32 = 95.0;
 
 /// A part thrown out of the engine.
 struct Flight {
@@ -481,8 +485,9 @@ impl EngineModel {
         let cyl_angle = |angles: &[f32], i: usize| -> f32 {
             if radial { 90.0 + rot * spec.firing_angle(i) } else { angles[g.bank[i]] }
         };
+        let exhaust_opens = if g.two_stroke { PORT_OPENS } else { EXHAUST_OPENS };
         let pin_of = |angles: &[f32], i: usize| -> f32 {
-            let tdc = spec.firing_angle(i) - EXHAUST_OPENS;
+            let tdc = spec.firing_angle(i) - exhaust_opens;
             (cyl_angle(angles, i) - rot * tdc).rem_euclid(360.0)
         };
         // Pick the bank assignment that lets opposite cylinders share crank pins.
@@ -521,7 +526,9 @@ impl EngineModel {
             (zs.iter().copied().fold(f32::MIN, f32::max) + 0.62 * b, zs.iter().copied().fold(f32::MAX, f32::min) - 0.62 * b)
         };
 
-        let accent = if x_engine {
+        let accent = if g.two_stroke {
+            Vec3::new(0.8, 0.3, 0.0)
+        } else if x_engine {
             Vec3::new(0.5, 0.33, 0.02)
         } else if spec.name.de.starts_with("V12") || spec.name.de.contains("Flatplane") {
             Vec3::new(0.55, 0.02, 0.015)
@@ -550,6 +557,9 @@ impl EngineModel {
             valves: g.valves_per_cyl,
             pushrods: g.pushrods,
             diesel: g.diesel,
+            two_stroke: g.two_stroke,
+            exhaust_opens,
+            cycle_len: spec.cycle_deg(),
             z_front,
             z_rear,
             collectors: Vec::new(),
@@ -564,7 +574,7 @@ impl EngineModel {
             floor: 0.0,
             footprint: Vec2::ONE,
         };
-        model.collectors = if radial { Vec::new() } else { model.plan_exhaust(spec.turbo.is_some()) };
+        model.collectors = if radial || g.two_stroke { Vec::new() } else { model.plan_exhaust(spec.turbo.is_some()) };
 
         // Bounding box of the whole engine.
         let mut parts = Vec::new();
@@ -693,9 +703,9 @@ impl EngineModel {
         self.z_front + if self.radial() { 0.25 } else { 0.9 } * self.bore
     }
 
-    /// Position in the four-stroke cycle, degrees: 0 = top dead centre at ignition.
+    /// Position in the working cycle, degrees: 0 = top dead centre at ignition.
     fn cycle(&self, c: &Cyl, theta: f32) -> f32 {
-        wrap720(theta - c.fire + EXHAUST_OPENS)
+        (theta - c.fire + self.exhaust_opens).rem_euclid(self.cycle_len)
     }
 
     /// Valve positions of a cylinder: (offset along the side, offset along Z, is intake).
@@ -739,6 +749,10 @@ impl EngineModel {
         }
         if self.radial() {
             self.radial_static(&mut o, pose, charred);
+            return;
+        }
+        if self.two_stroke {
+            self.two_stroke_static(&mut o, pose, charred);
             return;
         }
 
@@ -904,13 +918,14 @@ impl EngineModel {
     }
 
     /// Flame from a tailpipe ending at `end`: unburnt fuel igniting in the hot exhaust. It
-    /// shoots out to the rear, flickering with `phase` (degrees).
-    fn flame(&self, o: &mut Out, end: Vec3, strength: f32, phase: f32) {
+    /// shoots out along `dir` (a unit vector), flickering with `phase` (degrees).
+    fn flame(&self, o: &mut Out, end: Vec3, dir: Vec3, strength: f32, phase: f32) {
         let b = self.bore;
         let flicker = 0.8 + 0.2 * (phase * 3.7).to_radians().sin();
         let len = (0.8 + 2.4 * strength) * b * flicker;
-        let along = |f: f32| end - Vec3::Z * (f * len);
-        let blob = |w: f32, l: f32, f: f32| Mat4::from_scale_rotation_translation(Vec3::new(w, w, l), Quat::IDENTITY, along(f));
+        let along = |f: f32| end + dir * (f * len);
+        let turn = Quat::from_rotation_arc(Vec3::NEG_Z, dir);
+        let blob = |w: f32, l: f32, f: f32| Mat4::from_scale_rotation_translation(Vec3::new(w, w, l), turn, along(f));
         // A tapering tongue: white-yellow at the mouth, orange and then red towards the tip,
         // with a faint glow lighting the air around it.
         for (f, w, color, s) in [
@@ -922,6 +937,198 @@ impl EngineModel {
             o.glow(Mesh::Sphere, blob(w * b, 0.42 * len, f), color, s * strength);
         }
         o.glow(Mesh::Sphere, blob(1.2 * b, 1.3 * len, 0.4), Vec3::new(1.0, 0.35, 0.05), 0.25 * strength);
+    }
+
+    /// Colour and strength of the gas in the combustion chamber at cycle position `cyc`.
+    fn chamber_gas(&self, cyc: f32, pose: &Pose) -> (Vec3, f32) {
+        let air = if pose.turning { 1.0 } else { 0.0 };
+        let load = 0.35 + 0.65 * pose.load;
+        let cold = Vec3::new(0.3, 0.55, 1.0);
+        let fresh = Vec3::new(0.2, 0.5, 1.0);
+        let burnt = Vec3::new(0.9, 0.25, 0.06);
+        let open = self.exhaust_opens;
+        if cyc < open {
+            if pose.firing {
+                let f = (-cyc / 32.0).exp();
+                (Vec3::new(1.0, 0.36 + 0.25 * f, 0.06 + 0.1 * f), (0.3 + 4.5 * f) * load)
+            } else {
+                (cold, 0.12 * air)
+            }
+        } else if self.two_stroke {
+            // Ports open: the exhaust blows down while fresh charge from the transfer ports
+            // pushes the rest out. Then the piston covers the ports and compresses.
+            let close = 360.0 - open;
+            if cyc < close {
+                let fade = 1.0 - (cyc - open) / (close - open);
+                if pose.firing {
+                    (fresh.lerp(burnt, fade), (0.14 + 0.21 * fade) * load)
+                } else {
+                    (cold, 0.1 * air)
+                }
+            } else {
+                let squeeze = (cyc - close) / (360.0 - close);
+                (Vec3::new(0.25, 0.55, 1.0), (0.14 + 0.3 * squeeze * squeeze) * air * load)
+            }
+        } else if cyc < 360.0 {
+            let fade = 1.0 - (cyc - open) / (360.0 - open);
+            if pose.firing { (burnt, 0.35 * fade * load) } else { (cold, 0.08 * air) }
+        } else if cyc < 540.0 {
+            (fresh, 0.14 * air * load)
+        } else {
+            let squeeze = (cyc - 540.0) / 180.0;
+            (Vec3::new(0.25, 0.55, 1.0), (0.14 + 0.3 * squeeze * squeeze) * air * load)
+        }
+    }
+
+    /// Centre of a two-stroke's exhaust port in the cylinder wall, and the height of the pipe
+    /// running below the engine.
+    fn exhaust_port(&self) -> (Vec3, f32) {
+        let b = self.bore;
+        (Vec3::new(0.62 * b, self.deck - 0.75 * b, 0.0), -(self.r + 1.45 * b))
+    }
+
+    /// The expansion chamber of a two-stroke as on a motorcycle: from the port forward and
+    /// down, then back under the engine, across the crank. Returns where the chamber starts
+    /// below the engine and its (distance back along -X, radius) profile: diverging cone,
+    /// belly, converging cone and stinger.
+    fn chamber_profile(&self) -> (Vec3, Vec<(f32, f32)>) {
+        let b = self.bore;
+        let (_, low) = self.exhaust_port();
+        let mut prof = vec![(0.0, 0.2 * b), (0.5 * b, 0.22 * b)];
+        for k in 1..=40 {
+            let t = k as f32 / 40.0;
+            prof.push(((0.5 + 3.2 * t) * b, (0.22 + 0.63 * t * t.sqrt()) * b));
+        }
+        prof.push((4.1 * b, 0.85 * b));
+        for k in 1..=24 {
+            let t = k as f32 / 24.0;
+            prof.push(((4.1 + 1.6 * t) * b, (0.85 - 0.71 * t) * b));
+        }
+        prof.push((6.3 * b, 0.14 * b));
+        (Vec3::new(1.7 * b, low, 0.0), prof)
+    }
+
+    /// Silencer after the stinger: start and end along the pipe, radius.
+    fn silencer(&self) -> (f32, f32, f32) {
+        let b = self.bore;
+        (6.3 * b, 8.4 * b, 0.36 * b)
+    }
+
+    /// Open end of a two-stroke's silencer.
+    fn chamber_end(&self) -> Vec3 {
+        let (start, _) = self.chamber_profile();
+        start - Vec3::X * (self.silencer().1 + 0.15 * self.bore)
+    }
+
+    /// Two-stroke single: barrel and head, round crankcase, reed block and carburettor feeding
+    /// the crankcase, and the expansion chamber whose shape makes its power band.
+    fn two_stroke_static(&self, o: &mut Out, pose: &Pose, charred: f32) {
+        let b = self.bore;
+        let deck = self.deck;
+        let bottom = self.l - self.r - 0.3 * b;
+        let block_tint = Vec3::new(0.55, 0.68, 0.9) * charred;
+        let intake_tint = Vec3::new(0.35, 0.4, 0.5) * charred;
+        let (x, y, z) = (Vec3::X, Vec3::Y, Vec3::Z);
+        let case_r = self.r + 0.55 * b;
+
+        // Barrel with its water jacket, liner, head and spark plug in the middle.
+        o.ghost(Mesh::Cube, cuboid(Vec3::new(0.0, (case_r * 0.7 + deck) * 0.5, 0.0), x, y, z, Vec3::new(1.45 * b, deck - case_r * 0.7, 1.35 * b)), block_tint, 0.06);
+        o.ghost(Mesh::Cylinder, cyl_between(Vec3::new(0.0, bottom, 0.0), Vec3::new(0.0, deck, 0.0), 0.53 * b), block_tint, 0.04);
+        o.loose(1.0, Id::new("head"), |o| {
+            o.ghost(Mesh::Cube, cuboid(Vec3::new(0.0, deck + 0.22 * b, 0.0), x, y, z, Vec3::new(1.4 * b, 0.44 * b, 1.3 * b)), self.accent * charred, 0.35);
+        });
+        o.loose(1.0, Id::new("plug"), |o| {
+            o.solid(Mesh::Cylinder, cyl_between(Vec3::new(0.0, deck + 0.03 * b, 0.0), Vec3::new(0.0, deck + 0.8 * b, 0.0), 0.06 * b), CERAMIC);
+        });
+
+        // Crankcase around the full-circle crank webs.
+        let zl = self.z_front - self.z_rear;
+        o.ghost(Mesh::Cylinder, cyl_z(Vec3::new(0.0, 0.0, (self.z_front + self.z_rear) * 0.5), case_r, zl), block_tint, 0.05);
+
+        // Reed block at the foot of the barrel on the intake side, carburettor with its float
+        // bowl, and the air filter.
+        let reed_y = case_r * 0.75;
+        o.loose(0.8, Id::new("reed block"), |o| {
+            o.ghost(Mesh::Cube, cuboid(Vec3::new(-0.95 * b, reed_y, 0.0), x, y, z, Vec3::new(0.45 * b, 0.7 * b, 0.9 * b)), intake_tint, 0.15);
+            for s in [-1.0f32, 1.0] {
+                let petal = Quat::from_rotation_x(s * 0.35);
+                o.solid(Mesh::Cube, Mat4::from_scale_rotation_translation(Vec3::new(0.02 * b, 0.55 * b, 0.4 * b), petal, Vec3::new(-0.95 * b, reed_y, s * 0.12 * b)), RUBBER);
+            }
+        });
+        o.loose(1.0, Id::new("carburettor"), |o| {
+            o.ghost(Mesh::Cylinder, cyl_between(Vec3::new(-1.15 * b, reed_y, 0.0), Vec3::new(-2.0 * b, reed_y, 0.0), 0.3 * b), Vec3::new(0.7, 0.72, 0.75) * charred, 0.3);
+            o.ghost(Mesh::Cylinder, cyl_between(Vec3::new(-1.6 * b, reed_y - 0.25 * b, 0.0), Vec3::new(-1.6 * b, reed_y - 0.75 * b, 0.0), 0.32 * b), Vec3::new(0.7, 0.72, 0.75) * charred, 0.3);
+        });
+        o.loose(0.7, Id::new("air filter"), |o| {
+            o.ghost(Mesh::Cylinder, cyl_between(Vec3::new(-2.0 * b, reed_y, 0.0), Vec3::new(-2.7 * b, reed_y, 0.0), 0.55 * b), Vec3::new(0.08, 0.08, 0.09) * charred, 0.5);
+        });
+
+        // Expansion chamber, glowing with heat towards the port.
+        let t = ((pose.heat - 0.35) / 0.65).clamp(0.0, 1.0);
+        let glow = Vec3::new(1.0, 0.12 + 0.15 * t, 0.02 + 0.02 * t) * (t * t * 0.9);
+        let iron = Material { color: IRON.color * charred, ..IRON };
+        let (port, low) = self.exhaust_port();
+        let (start, prof) = self.chamber_profile();
+        let along = |d: f32| start - Vec3::X * d;
+        let out = Vec3::new(1.6 * b, port.y - 0.2 * b, 0.0);
+        let front = Vec3::new(2.3 * b, 0.5 * (port.y + low), 0.0);
+        let below = Vec3::new(2.1 * b, low, 0.0);
+        o.loose(1.0, Id::new("header"), |o| {
+            let joint = |p: Vec3| Mat4::from_scale_rotation_translation(Vec3::splat(0.4 * b), Quat::IDENTITY, p);
+            for (a, c) in [(port, out), (out, front), (front, below), (below, start)] {
+                o.hot(Mesh::Cylinder, cyl_between(a, c, 0.2 * b), iron, glow);
+                o.hot(Mesh::Sphere, joint(c), iron, glow);
+            }
+        });
+        o.loose(0.6, Id::new("expansion chamber"), |o| {
+            let n = prof.len() - 1;
+            for (k, w) in prof.windows(2).enumerate() {
+                let ((d0, r0), (d1, r1)) = (w[0], w[1]);
+                // Hottest at the header, cooler towards the stinger.
+                let heat = 1.0 - 0.7 * k as f32 / n as f32;
+                o.hot(Mesh::Cylinder, cyl_between(along(d0), along(d1), (r0 + r1) * 0.5), iron, glow * heat);
+            }
+        });
+        o.loose(0.6, Id::new("silencer"), |o| {
+            let (d0, d1, rs) = self.silencer();
+            o.solid(Mesh::Cylinder, cyl_between(along(d0), along(d1), rs), ALUMINIUM);
+            o.solid(Mesh::Cylinder, cyl_between(along(d1), along(d1 + 0.15 * b), 0.1 * b), iron);
+        });
+    }
+
+    /// Crank of a two-stroke single: two full-circle webs that seal the crankcase, with the pin
+    /// between them.
+    fn two_stroke_crank(&self, o: &mut Out, theta: f32) {
+        let b = self.bore;
+        let c = &self.cyls[0];
+        let pin = self.pin(c, theta);
+        o.solid(Mesh::Cylinder, cyl_z(v3(pin, c.z), 0.2 * b, 0.42 * b), STEEL);
+        for dir in [-1.0f32, 1.0] {
+            let z = c.z + dir * 0.27 * b;
+            o.solid(Mesh::Cylinder, cyl_z(Vec3::new(0.0, 0.0, z), self.r + 0.3 * b, 0.12 * b), FORGED);
+            // Lightening holes opposite the pin show the webs turning.
+            o.solid(Mesh::Cylinder, cyl_z(v3(-pin * 0.9, z + dir * 0.01 * b), 0.12 * b, 0.11 * b), RING);
+        }
+    }
+
+    /// Ignition rotor at the rear and primary drive gear at the front of a two-stroke, with a
+    /// mark and teeth so their rotation shows.
+    fn rotor_and_primary(&self, o: &mut Out, theta: f32) {
+        let b = self.bore;
+        let a = (self.rot * theta).to_radians();
+        let rz = self.z_rear - 0.3 * b;
+        let rr = 0.95 * b;
+        o.solid(Mesh::Cylinder, cyl_z(Vec3::new(0.0, 0.0, rz), rr, 0.45 * b), STEEL);
+        let mark = rotate(Vec2::X, a);
+        o.hot(Mesh::Cube, cuboid(v3(mark * 0.7 * rr, rz - 0.23 * b), v3(mark, 0.0), v3(mark.perp(), 0.0), Vec3::Z, Vec3::new(0.4 * rr, 0.08 * b, 0.02 * b)), material(1.0, 0.45, 0.05, 0.0, 0.5), Vec3::new(1.0, 0.45, 0.05) * 0.4);
+        let gz = self.z_front + 0.25 * b;
+        o.loose(0.8, Id::new("primary gear"), |o| {
+            o.solid(Mesh::Cylinder, cyl_z(Vec3::new(0.0, 0.0, gz), 0.5 * b, 0.25 * b), FORGED);
+            for k in 0..14 {
+                let d = rotate(Vec2::X, a + k as f32 * TAU / 14.0);
+                o.solid(Mesh::Cube, cuboid(v3(d * 0.55 * b, gz), v3(d, 0.0), v3(d.perp(), 0.0), Vec3::Z, Vec3::new(0.14 * b, 0.1 * b, 0.25 * b)), FORGED);
+            }
+        });
     }
 
     fn cam_height(&self) -> f32 {
@@ -938,6 +1145,8 @@ impl EngineModel {
 
         if self.radial() {
             self.radial_crank(&mut o, theta);
+        } else if self.two_stroke {
+            self.two_stroke_crank(&mut o, theta);
         } else {
             self.crank(&mut o, theta);
         }
@@ -969,44 +1178,39 @@ impl EngineModel {
 
             // Gas in the combustion chamber.
             if !broken {
-                let air = if pose.turning { 1.0 } else { 0.0 };
-                let load = 0.35 + 0.65 * pose.load;
-                let (color, strength) = if cyc < EXHAUST_OPENS {
-                    if pose.firing {
-                        let f = (-cyc / 32.0).exp();
-                        (Vec3::new(1.0, 0.36 + 0.25 * f, 0.06 + 0.1 * f), (0.3 + 4.5 * f) * load)
-                    } else {
-                        (Vec3::new(0.3, 0.55, 1.0), 0.12 * air)
-                    }
-                } else if cyc < 360.0 {
-                    let fade = 1.0 - (cyc - EXHAUST_OPENS) / (360.0 - EXHAUST_OPENS);
-                    if pose.firing { (Vec3::new(0.9, 0.25, 0.06), 0.35 * fade * load) } else { (Vec3::new(0.3, 0.55, 1.0), 0.08 * air) }
-                } else if cyc < 540.0 {
-                    (Vec3::new(0.2, 0.5, 1.0), 0.14 * air * load)
-                } else {
-                    let squeeze = (cyc - 540.0) / 180.0;
-                    (Vec3::new(0.25, 0.55, 1.0), (0.14 + 0.3 * squeeze * squeeze) * air * load)
-                };
+                let (color, strength) = self.chamber_gas(cyc, pose);
                 // The chamber reaches up into the head, so it stays visible at top dead centre.
                 o.glow(Mesh::Cylinder, cyl_between(v3(c.axis * (x + 0.33 * b), c.z), v3(c.axis * (deck + 0.2 * b), c.z), 0.47 * b), color, strength);
-                if pose.firing && cyc < EXHAUST_OPENS {
+                if pose.firing && cyc < self.exhaust_opens {
                     let bloom = Mat4::from_scale_rotation_translation(Vec3::splat(1.5 * b), Quat::IDENTITY, v3(c.axis * (x + 0.33 * b).max(deck - 0.1 * b), c.z));
                     o.glow(Mesh::Sphere, bloom, color, 0.35 * strength);
                 }
 
                 // Spark or injection just before top dead centre.
-                let ign = wrap720(cyc + 10.0);
+                let ign = (cyc + 10.0).rem_euclid(self.cycle_len);
                 if pose.firing && ign < 14.0 {
                     let s = 1.0 - ign / 14.0;
                     let (color, size) = if self.diesel { (Vec3::new(1.0, 0.85, 0.6), 0.22 * b) } else { (Vec3::new(0.55, 0.75, 1.0), 0.14 * b) };
                     o.glow(Mesh::Sphere, Mat4::from_scale_rotation_translation(Vec3::splat(size), Quat::IDENTITY, v3(c.axis * (deck - 0.02 * b), c.z)), color, 7.0 * s);
                 }
+
+                // A two-stroke's exhaust port flashes as the piston uncovers it.
+                let port_open = cyc - self.exhaust_opens;
+                if self.two_stroke && pose.firing && port_open > 0.0 && port_open < 360.0 - 2.0 * self.exhaust_opens {
+                    let f = (-port_open / 40.0).exp() * (0.35 + 0.65 * pose.load);
+                    let (p, _) = self.exhaust_port();
+                    o.glow(Mesh::Cube, cuboid(p, Vec3::X, Vec3::Y, Vec3::Z, Vec3::new(0.3 * b, 0.4 * b, 0.6 * b)), Vec3::new(1.0, 0.45, 0.1), 3.0 * f);
+                }
             }
 
-            o.loose(1.0, Id::new("valvetrain").at(i), |o| self.valvetrain(o, c, cyc));
+            if !self.two_stroke {
+                o.loose(1.0, Id::new("valvetrain").at(i), |o| self.valvetrain(o, c, cyc));
+            }
         }
 
-        if !self.radial() {
+        if self.two_stroke {
+            self.rotor_and_primary(&mut o, theta);
+        } else if !self.radial() {
             self.flywheel_and_pulley(&mut o, theta);
         }
         if let Some(prop) = self.prop {
@@ -1030,15 +1234,17 @@ impl EngineModel {
 
         // Flames from the tailpipes on overrun pops.
         if blown.is_none() {
-            let ends: Vec<Vec3> = if self.radial() {
-                vec![self.tailpipe_end(self.radial_ring().0)]
+            let ends: Vec<(Vec3, Vec3)> = if self.radial() {
+                vec![(self.tailpipe_end(self.radial_ring().0), Vec3::NEG_Z)]
+            } else if self.two_stroke {
+                vec![(self.chamber_end(), Vec3::NEG_X)]
             } else {
-                self.collectors.iter().map(|col| self.tailpipe_end(self.tailpipe_start(col))).collect()
+                self.collectors.iter().map(|col| (self.tailpipe_end(self.tailpipe_start(col)), Vec3::NEG_Z)).collect()
             };
-            for (k, end) in ends.into_iter().enumerate() {
+            for (k, (end, dir)) in ends.into_iter().enumerate() {
                 let strength = pose.flames.get(k).copied().unwrap_or(0.0);
                 if strength > 0.02 {
-                    self.flame(&mut o, end, strength.min(1.0), theta + 131.0 * k as f32);
+                    self.flame(&mut o, end, dir, strength.min(1.0), theta + 131.0 * k as f32);
                 }
             }
         }
@@ -1423,10 +1629,10 @@ mod tests {
                 // Top dead centre at ignition: the piston reaches r + l. Articulated rods on a
                 // radial's master rod come close; their stroke differs a little.
                 let tol = if c.link { 0.07 * m.r } else { 1e-3 * m.r };
-                let tdc = c.fire - EXHAUST_OPENS;
+                let tdc = c.fire - m.exhaust_opens;
                 let x = m.rod(c, tdc).1;
                 assert!((x - (m.r + m.l)).abs() < tol, "{}: tdc {x}", spec.name.en);
-                assert!(m.cycle(c, tdc) < 1e-3 || m.cycle(c, tdc) > 719.99);
+                assert!(m.cycle(c, tdc) < 1e-3 || m.cycle(c, tdc) > m.cycle_len - 0.01);
                 // Bottom dead centre half a turn later.
                 let x = m.rod(c, tdc + 180.0).1;
                 assert!((x - (m.l - m.r)).abs() < tol, "{}: bdc {x}", spec.name.en);
