@@ -93,6 +93,9 @@ pub struct Synth {
     /// Crank degrees between two firings of one cylinder (720 four-stroke, 360 two-stroke).
     period: f32,
     two_stroke: bool,
+    /// Chance of a pop per firing on overrun, per unit of `SynthInput::pops`. Smaller with
+    /// more cylinders, so pops stay separate bangs however often the cylinders fire.
+    pop_chance: f32,
 
     pulse_deg: f32,
     roughness: f32,
@@ -217,6 +220,7 @@ impl Synth {
             crank: 0.0,
             rng: Rng::new(0x1234_5678),
             period: spec.cycle_deg(),
+            pop_chance: 0.3 * (4.0 / spec.cylinders() as f32).min(1.0),
             two_stroke: spec.geometry.two_stroke,
             // Pulses always finish, even when the crank stops mid-pulse.
             min_dtheta: 60.0 * 6.0 / fs,
@@ -376,11 +380,12 @@ impl Synth {
                 let rpm_gain = (i.rpm_frac / 0.6).max(0.05).powf(0.25);
                 c.amp = base * c.gain * jitter * rpm_gain;
                 c.clat = if burn { 0.3 + 0.7 * i.load } else { 0.1 };
-                if i.pops > 0.0 && self.rng.uniform() < i.pops * 0.3 {
+                if i.pops > 0.0 && self.rng.uniform() < i.pops * self.pop_chance {
                     let bang = 0.5 + 0.8 * self.rng.uniform();
                     let p = &mut self.pipes[c.pipe];
+                    // A pop while the last one still rings replaces it rather than adding up.
                     if i.pops_audible {
-                        p.pop += bang;
+                        p.pop = p.pop.max(bang);
                     }
                     p.flame = p.flame.max(bang / 1.3);
                 }
