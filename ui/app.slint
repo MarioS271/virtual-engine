@@ -487,7 +487,32 @@ component VolumeSlider inherits Rectangle {
 component EnginePicker inherits Rectangle {
     in property <[EngineEntry]> engines;
     in-out property <int> current;
+    // Highlighted entry of the open list: follows the mouse, or the controller.
+    in-out property <int> cursor;
+    out property <bool> open: popup.is-open;
     callback picked(int);
+
+    // Opens the list with the current engine highlighted.
+    public function open-list() {
+        root.cursor = root.current;
+        popup.show();
+    }
+
+    public function close-list() {
+        popup.close();
+    }
+
+    // Moves the highlight by `n` entries.
+    public function move-cursor(n: int) {
+        root.cursor = clamp(root.cursor + n, 0, root.engines.length - 1);
+    }
+
+    // Fits the highlighted engine and closes the list.
+    public function pick-cursor() {
+        root.current = root.cursor;
+        root.picked(root.cursor);
+        popup.close();
+    }
 
     height: 48px;
     border-radius: 14px;
@@ -531,7 +556,7 @@ component EnginePicker inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => {
-            popup.show();
+            root.open-list();
         }
     }
 
@@ -553,7 +578,7 @@ component EnginePicker inherits Rectangle {
                 for e[i] in root.engines: Rectangle {
                     height: 50px;
                     border-radius: 10px;
-                    background: i == root.current ? Theme.accent.with-alpha(0.14) : row.has-hover ? Theme.track : transparent;
+                    background: i == root.cursor ? Theme.accent.with-alpha(0.14) : transparent;
                     HorizontalLayout {
                         padding-left: 12px;
                         padding-right: 12px;
@@ -587,6 +612,11 @@ component EnginePicker inherits Rectangle {
 
                     row := TouchArea {
                         mouse-cursor: pointer;
+                        changed has-hover => {
+                            if (self.has-hover) {
+                                root.cursor = i;
+                            }
+                        }
                         clicked => {
                             root.current = i;
                             root.picked(i);
@@ -786,6 +816,19 @@ component TimeControl inherits Rectangle {
     }
 }
 
+// One entry of the options list, highlighted while the controller points at it.
+component OptionSlot inherits Rectangle {
+    in property <bool> active;
+    preferred-height: content.preferred-height;
+    min-height: content.min-height;
+    border-radius: 10px;
+    background: root.active ? Theme.accent.with-alpha(0.14) : transparent;
+    content := VerticalLayout {
+        padding: 6px;
+        @children
+    }
+}
+
 component OptionsButton inherits Rectangle {
     in-out property <bool> pops;
     in-out property <bool> limiter;
@@ -796,9 +839,80 @@ component OptionsButton inherits Rectangle {
     in-out property <float> volume;
     in property <[string]> languages;
     in-out property <int> language;
+    // Entry the controller points at: 0 volume, 1 to 4 the switches, 5 turbo sound, 6 language;
+    // -1 for none.
+    in-out property <int> cursor: -1;
+    out property <bool> open: popup.is-open;
     callback edited();
     callback volume-edited(float);
     callback language-edited(int);
+
+    public function open-list() {
+        root.cursor = 0;
+        popup.show();
+    }
+
+    public function close-list() {
+        popup.close();
+    }
+
+    public function move-cursor(n: int) {
+        root.cursor = clamp(root.cursor + n, 0, 6);
+    }
+
+    // Volume by `d` (0..1); the other entries are not continuous.
+    public function nudge-volume(d: float) {
+        root.volume = clamp(root.volume + d, 0, 1);
+        root.volume-edited(root.volume);
+    }
+
+    // Left / right: sets a switch off / on, or selects the previous / next choice.
+    public function adjust(n: int) {
+        if (root.cursor == 0) {
+            root.nudge-volume(n * 0.05);
+        } else if (root.cursor == 1) {
+            root.pops = n > 0;
+            root.edited();
+        } else if (root.cursor == 2) {
+            root.limiter = n > 0;
+            root.edited();
+        } else if (root.cursor == 3) {
+            root.traction = n > 0;
+            root.edited();
+        } else if (root.cursor == 4) {
+            root.quickshift = n > 0;
+            root.edited();
+        } else if (root.cursor == 5) {
+            root.turbo-sound = clamp(root.turbo-sound + n, 0, I18n.t.turbo-sounds.length - 1);
+            root.edited();
+        } else if (root.cursor == 6) {
+            root.language = clamp(root.language + n, 0, root.languages.length - 1);
+            root.language-edited(root.language);
+        }
+    }
+
+    // A: flips a switch, or goes on to the next choice, wrapping around.
+    public function activate() {
+        if (root.cursor == 1) {
+            root.pops = !root.pops;
+            root.edited();
+        } else if (root.cursor == 2) {
+            root.limiter = !root.limiter;
+            root.edited();
+        } else if (root.cursor == 3) {
+            root.traction = !root.traction;
+            root.edited();
+        } else if (root.cursor == 4) {
+            root.quickshift = !root.quickshift;
+            root.edited();
+        } else if (root.cursor == 5) {
+            root.turbo-sound = Math.mod(root.turbo-sound + 1, I18n.t.turbo-sounds.length);
+            root.edited();
+        } else if (root.cursor == 6) {
+            root.language = Math.mod(root.language + 1, root.languages.length);
+            root.language-edited(root.language);
+        }
+    }
 
     height: 36px;
     width: row.preferred-width;
@@ -835,6 +949,7 @@ component OptionsButton inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => {
+            root.cursor = -1;
             popup.show();
         }
     }
@@ -854,112 +969,133 @@ component OptionsButton inherits Rectangle {
             drop-shadow-color: #00000090;
             drop-shadow-offset-y: 6px;
             VerticalLayout {
-                padding: 18px;
-                spacing: 16px;
-                HorizontalLayout {
-                    spacing: 12px;
-                    Text {
-                        horizontal-stretch: 1;
-                        text: I18n.t.volume;
-                        color: Theme.text;
-                        font-size: 13px;
-                        font-weight: 700;
-                        vertical-alignment: center;
-                    }
-
-                    VolumeSlider {
-                        value <=> root.volume;
-                        changed(v) => {
-                            root.volume-edited(v);
-                        }
-                    }
-                }
-
-                OptionRow {
-                    title: I18n.t.pops;
-                    desc: I18n.t.pops-desc;
-                    Switch {
-                        on <=> root.pops;
-                        toggled => {
-                            root.edited();
-                        }
-                    }
-                }
-
-                OptionRow {
-                    title: I18n.t.limiter;
-                    desc: I18n.t.limiter-desc;
-                    Switch {
-                        on <=> root.limiter;
-                        toggled => {
-                            root.edited();
-                        }
-                    }
-                }
-
-                OptionRow {
-                    title: I18n.t.traction;
-                    desc: I18n.t.traction-desc;
-                    Switch {
-                        on <=> root.traction;
-                        toggled => {
-                            root.edited();
-                        }
-                    }
-                }
-
-                OptionRow {
-                    title: I18n.t.quickshift;
-                    desc: I18n.t.quickshift-desc;
-                    Switch {
-                        on <=> root.quickshift;
-                        toggled => {
-                            root.edited();
-                        }
-                    }
-                }
-
-                VerticalLayout {
-                    spacing: 8px;
-                    VerticalLayout {
-                        spacing: 2px;
+                padding: 12px;
+                spacing: 4px;
+                OptionSlot {
+                    active: root.cursor == 0;
+                    HorizontalLayout {
+                        spacing: 12px;
                         Text {
-                            text: I18n.t.turbo-sound;
+                            horizontal-stretch: 1;
+                            text: I18n.t.volume;
+                            color: Theme.text;
+                            font-size: 13px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+
+                        VolumeSlider {
+                            value <=> root.volume;
+                            changed(v) => {
+                                root.volume-edited(v);
+                            }
+                        }
+                    }
+                }
+
+                OptionSlot {
+                    active: root.cursor == 1;
+                    OptionRow {
+                        title: I18n.t.pops;
+                        desc: I18n.t.pops-desc;
+                        Switch {
+                            on <=> root.pops;
+                            toggled => {
+                                root.edited();
+                            }
+                        }
+                    }
+                }
+
+                OptionSlot {
+                    active: root.cursor == 2;
+                    OptionRow {
+                        title: I18n.t.limiter;
+                        desc: I18n.t.limiter-desc;
+                        Switch {
+                            on <=> root.limiter;
+                            toggled => {
+                                root.edited();
+                            }
+                        }
+                    }
+                }
+
+                OptionSlot {
+                    active: root.cursor == 3;
+                    OptionRow {
+                        title: I18n.t.traction;
+                        desc: I18n.t.traction-desc;
+                        Switch {
+                            on <=> root.traction;
+                            toggled => {
+                                root.edited();
+                            }
+                        }
+                    }
+                }
+
+                OptionSlot {
+                    active: root.cursor == 4;
+                    OptionRow {
+                        title: I18n.t.quickshift;
+                        desc: I18n.t.quickshift-desc;
+                        Switch {
+                            on <=> root.quickshift;
+                            toggled => {
+                                root.edited();
+                            }
+                        }
+                    }
+                }
+
+                OptionSlot {
+                    active: root.cursor == 5;
+                    VerticalLayout {
+                        spacing: 8px;
+                        VerticalLayout {
+                            spacing: 2px;
+                            Text {
+                                text: I18n.t.turbo-sound;
+                                color: Theme.text;
+                                font-size: 13px;
+                                font-weight: 700;
+                            }
+
+                            Text {
+                                text: root.has-turbo ? I18n.t.turbo-sound-desc : I18n.t.turbo-sound-none;
+                                color: Theme.muted;
+                                font-size: 11px;
+                            }
+                        }
+
+                        Segmented {
+                            options: I18n.t.turbo-sounds;
+                            selected <=> root.turbo-sound;
+                            picked => {
+                                root.edited();
+                            }
+                        }
+                    }
+                }
+
+                OptionSlot {
+                    active: root.cursor == 6;
+                    VerticalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: I18n.t.language;
                             color: Theme.text;
                             font-size: 13px;
                             font-weight: 700;
                         }
 
-                        Text {
-                            text: root.has-turbo ? I18n.t.turbo-sound-desc : I18n.t.turbo-sound-none;
-                            color: Theme.muted;
-                            font-size: 11px;
-                        }
-                    }
-
-                    Segmented {
-                        options: I18n.t.turbo-sounds;
-                        selected <=> root.turbo-sound;
-                        picked => {
-                            root.edited();
-                        }
-                    }
-                }
-
-                VerticalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: I18n.t.language;
-                        color: Theme.text;
-                        font-size: 13px;
-                        font-weight: 700;
-                    }
-
-                    Segmented {
-                        options: root.languages;
-                        selected <=> root.language;
-                        picked(i) => {
-                            root.language-edited(i);
+                        Segmented {
+                            options: root.languages;
+                            selected <=> root.language;
+                            picked(i) => {
+                                root.language-edited(i);
+                            }
                         }
                     }
                 }
@@ -1581,6 +1717,10 @@ export component AppWindow inherits Window {
     in property <image> scene;
     in property <bool> has-3d;
     in property <bool> camera-mode;
+    out property <bool> engine-menu-open: picker.open;
+    out property <bool> options-open: opts.open;
+    in-out property <int> options-cursor: -1;
+    in-out property <int> engine-cursor;
     // Size and background of the engine view, for rendering it.
     out property <length> scene-width: mv.width;
     out property <length> scene-height: mv.height;
@@ -1588,6 +1728,46 @@ export component AppWindow inherits Window {
     callback orbit(dx: float, dy: float);
     callback zoom(delta: float);
     callback reset-view();
+
+    public function open-engine-menu() {
+        picker.open-list();
+    }
+
+    public function close-engine-menu() {
+        picker.close-list();
+    }
+
+    public function move-engine-cursor(n: int) {
+        picker.move-cursor(n);
+    }
+
+    public function pick-engine-cursor() {
+        picker.pick-cursor();
+    }
+
+    public function open-options() {
+        opts.open-list();
+    }
+
+    public function close-options() {
+        opts.close-list();
+    }
+
+    public function move-options-cursor(n: int) {
+        opts.move-cursor(n);
+    }
+
+    public function adjust-option(n: int) {
+        opts.adjust(n);
+    }
+
+    public function nudge-volume(d: float) {
+        opts.nudge-volume(d);
+    }
+
+    public function activate-option() {
+        opts.activate();
+    }
 
     in property <float> gauge-max-rpm: 8000;
     in property <float> redline-rpm: 7000;
@@ -1785,7 +1965,8 @@ export component AppWindow inherits Window {
                 VerticalLayout {
                     horizontal-stretch: 0;
                     alignment: center;
-                    OptionsButton {
+                    opts := OptionsButton {
+                        cursor <=> root.options-cursor;
                         pops <=> root.pops-enabled;
                         limiter <=> root.limiter-enabled;
                         traction <=> root.traction-enabled;
@@ -1817,10 +1998,11 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                EnginePicker {
+                picker := EnginePicker {
                     width: 290px;
                     engines: root.engines;
                     current <=> root.current-engine;
+                    cursor <=> root.engine-cursor;
                     picked(i) => {
                         root.engine-picked(i);
                         keys.focus();

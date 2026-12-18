@@ -62,7 +62,7 @@ In the engine view, dragging with the mouse rotates the camera, the scroll wheel
 
 Any common game controller works (Xbox, PlayStation, Switch Pro, 8BitDo and others), on Linux and Windows. Triggers and sticks are analog: the pedals go exactly as far as you press them, so you can hold the throttle at half or slip the clutch by hand. To pull away without gas, let the left stick come back up evenly over a second or two. Keyboard and controller work at the same time.
 
-![Controller layout: right trigger throttle, left trigger brake, left stick down clutch, bumpers and D-pad up and down shift, D-pad left and right slow motion, Start ignition, Select new engine, Y view, stick click camera mode](docs/controls-controller.svg)
+![Controller layout: right trigger throttle, left trigger brake, left stick down clutch, bumpers and D-pad up and down shift, D-pad left and right slow motion, Start ignition, Select new engine, Y view, B engine menu, X options, stick click camera mode](docs/controls-controller.svg)
 
 | Control | Action |
 |---|---|
@@ -76,7 +76,14 @@ Any common game controller works (Xbox, PlayStation, Switch Pro, 8BitDo and othe
 | Start | Ignition on / off |
 | Select (Back, View, Share) | Fit a new engine (after an engine failure) |
 | Y (triangle) | Switch between cockpit and engine view |
+| A (cross) | Confirm: fit the highlighted engine, flip or advance the highlighted option |
+| B (circle) | Open / close the engine menu |
+| X (square) | Open / close the options |
 | Left / right stick click | Camera mode on / off (engine view) |
+
+With the engine menu open, the left stick up / down (or the D-pad) moves the highlight, A fits the highlighted engine and B closes the menu again. The sticks leave the pedals alone while the menu is open.
+
+With the options open, the left stick up / down picks an entry. Left / right changes it: the volume, a switch off / on, or the previous / next choice (turbo sound, language). A flips a switch or goes on to the next choice, wrapping around, and X closes the options. The D-pad up / down and left / right work like the stick. The sticks leave the pedals alone while the options are open.
 
 In camera mode the right stick rotates the 3D view and the left stick zooms (up zooms in). One mode is shared by both sticks, and a click on either stick switches it. A pill at the top of the engine view shows while the mode is on; the sticks work the pedals again once it is off or when you switch to the cockpit.
 

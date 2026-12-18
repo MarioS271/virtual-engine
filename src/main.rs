@@ -11,7 +11,7 @@ mod sim;
 mod synth;
 mod view3d;
 
-use gamepad::{Gamepads, PadAction, Pedals};
+use gamepad::{Gamepads, PadAction, Pedals, StickRepeat};
 use i18n::Lang;
 use shared::Shared;
 use slint::{GraphicsAPI, ModelRc, RenderingState, SharedString, Timer, TimerMode, VecModel};
@@ -403,8 +403,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut gamepads = Gamepads::new().map_err(|err| eprintln!("Controller nicht verfügbar: {err}")).ok();
     let mut pad_actions = Vec::new();
 
-    // Camera mode of the controller's sticks (engine view only).
+    // Camera mode of the controller's sticks (engine view only), and the menu stick's repeat.
     let mut camera_mode = false;
+    let mut menu_stick = StickRepeat::default();
+    let mut option_stick = StickRepeat::default();
     let mut last_tick = Instant::now();
 
     let timer = Timer::default();
@@ -427,8 +429,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             last_tick = now;
 
             if let Some(pads) = gamepads.as_mut() {
+                let menu_open = ui.get_engine_menu_open();
+                let options_open = ui.get_options_open();
                 let camera = camera_mode && ui.get_view() == 1;
-                let state = pads.poll(&mut pad_actions, !camera);
+                let state = pads.poll(&mut pad_actions, !camera && !menu_open && !options_open);
                 let pos = state.pedals;
                 let mut p = pedals.borrow_mut();
                 if pos != p.pads {
@@ -443,9 +447,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     match action {
                         PadAction::ShiftUp => _ = shared.shift.fetch_add(1, Relaxed),
                         PadAction::ShiftDown => _ = shared.shift.fetch_sub(1, Relaxed),
+                        PadAction::Up if menu_open => ui.invoke_move_engine_cursor(-1),
+                        PadAction::Down if menu_open => ui.invoke_move_engine_cursor(1),
+                        PadAction::Up if options_open => ui.invoke_move_options_cursor(-1),
+                        PadAction::Down if options_open => ui.invoke_move_options_cursor(1),
+                        PadAction::Slower if options_open => ui.invoke_adjust_option(-1),
+                        PadAction::Faster if options_open => ui.invoke_adjust_option(1),
+                        PadAction::Confirm if options_open => ui.invoke_activate_option(),
+                        PadAction::ToggleOptions if options_open => ui.invoke_close_options(),
+                        PadAction::ToggleOptions => {
+                            ui.invoke_close_engine_menu();
+                            ui.invoke_open_options();
+                        }
+                        PadAction::Up => _ = shared.shift.fetch_add(1, Relaxed),
+                        PadAction::Down => _ = shared.shift.fetch_sub(1, Relaxed),
+                        PadAction::Confirm if menu_open => ui.invoke_pick_engine_cursor(),
+                        PadAction::Confirm => {}
+                        PadAction::ToggleEngineMenu if menu_open => ui.invoke_close_engine_menu(),
+                        PadAction::ToggleEngineMenu => {
+                            ui.invoke_close_options();
+                            ui.invoke_open_engine_menu();
+                        }
+                        PadAction::ToggleCamera => camera_mode = !camera_mode && ui.get_view() == 1,
                         PadAction::Ignition => shared.ignition.store(true, Relaxed),
                         PadAction::Repair => shared.repair.store(true, Relaxed),
-                        PadAction::ToggleCamera => camera_mode = !camera_mode && ui.get_view() == 1,
                         PadAction::ToggleView => {
                             ui.set_view(1 - ui.get_view());
                             camera_mode = false;
@@ -459,10 +484,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
 
                 let camera = camera_mode && ui.get_view() == 1;
-                if camera && let Some(v) = view3d.borrow_mut().as_mut() {
+                if camera && !menu_open && !options_open && let Some(v) = view3d.borrow_mut().as_mut() {
                     let s = state.sticks;
                     v.orbit(s.right_x * PAD_ORBIT_SPEED * dt, -s.right_y * PAD_ORBIT_SPEED * dt);
                     v.zoom(s.left_y * PAD_ZOOM_SPEED * dt);
+                }
+                if menu_open {
+                    let step = menu_stick.step(state.sticks.left_y, now);
+                    if step != 0 {
+                        pad_used.set(true);
+                        ui.invoke_move_engine_cursor(step);
+                    }
+                }
+                if options_open {
+                    // Up / down pick the entry; left / right change it, the volume smoothly.
+                    let s = state.sticks;
+                    if ui.get_options_cursor() == 0 {
+                        ui.invoke_nudge_volume(s.left_x * 0.5 * dt);
+                    } else {
+                        let step = -option_stick.step(s.left_x, now);
+                        if step != 0 {
+                            ui.invoke_adjust_option(step);
+                        }
+                    }
+                    let step = menu_stick.step(s.left_y, now);
+                    if step != 0 {
+                        ui.invoke_move_options_cursor(step);
+                    }
                 }
                 ui.set_camera_mode(camera);
             }
