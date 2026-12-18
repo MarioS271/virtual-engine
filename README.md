@@ -62,7 +62,7 @@ In the engine view, dragging with the mouse rotates the camera, the scroll wheel
 
 Any common game controller works (Xbox, PlayStation, Switch Pro, 8BitDo and others), on Linux and Windows. Triggers and sticks are analog: the pedals go exactly as far as you press them, so you can hold the throttle at half or slip the clutch by hand. To pull away without gas, let the left stick come back up evenly over a second or two. Keyboard and controller work at the same time.
 
-![Controller layout: right trigger throttle, left trigger brake, left stick down clutch, bumpers and D-pad up and down shift, D-pad left and right slow motion, Start ignition, Select new engine, Y view](docs/controls-controller.svg)
+![Controller layout: right trigger throttle, left trigger brake, left stick down clutch, bumpers and D-pad up and down shift, D-pad left and right slow motion, Start ignition, Select new engine, Y view, stick click camera mode](docs/controls-controller.svg)
 
 | Control | Action |
 |---|---|
@@ -76,6 +76,9 @@ Any common game controller works (Xbox, PlayStation, Switch Pro, 8BitDo and othe
 | Start | Ignition on / off |
 | Select (Back, View, Share) | Fit a new engine (after an engine failure) |
 | Y (triangle) | Switch between cockpit and engine view |
+| Left / right stick click | Camera mode on / off (engine view) |
+
+In camera mode the right stick rotates the 3D view and the left stick zooms (up zooms in). One mode is shared by both sticks, and a click on either stick switches it. A pill at the top of the engine view shows while the mode is on; the sticks work the pedals again once it is off or when you switch to the cockpit.
 
 ## Download
 

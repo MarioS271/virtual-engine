@@ -34,6 +34,7 @@ export struct UiText {
     view-desc: string,
     view-missing: string,
     view-controls: string,
+    camera-mode: string,
     engine: string,
     rpm: string,
     rpm-unit: string,
@@ -1213,6 +1214,8 @@ component MotorView inherits Rectangle {
     in property <image> scene;
     in property <bool> has-3d;
     in property <string> note;
+    // The controller's sticks move the camera; shows a pill on top of the view.
+    in property <bool> camera-mode;
     callback orbit(dx: float, dy: float);
     callback zoom(delta: float);
     callback reset-view();
@@ -1345,6 +1348,38 @@ component MotorView inherits Rectangle {
             text: I18n.t.view-controls;
             color: Theme.muted.with-alpha(0.7);
             font-size: 11px;
+        }
+    }
+
+    // Camera mode indicator: a pill that fades in over the top edge while the mode is on
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 18px;
+        width: cam-text.preferred-width + 44px;
+        height: 30px;
+        border-radius: 15px;
+        background: Theme.card-hi.with-alpha(0.9);
+        border-width: 1px;
+        border-color: Theme.accent.with-alpha(0.6);
+        opacity: root.camera-mode ? 1 : 0;
+        visible: self.opacity > 0.01;
+        animate opacity { duration: 160ms; }
+        Rectangle {
+            x: 14px;
+            y: (parent.height - self.height) / 2;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.accent;
+        }
+
+        cam-text := Text {
+            x: 30px;
+            y: (parent.height - self.height) / 2;
+            text: I18n.t.camera-mode;
+            color: Theme.text;
+            font-size: 12px;
+            font-weight: 700;
         }
     }
 
@@ -1545,6 +1580,7 @@ export component AppWindow inherits Window {
     in-out property <int> view;
     in property <image> scene;
     in property <bool> has-3d;
+    in property <bool> camera-mode;
     // Size and background of the engine view, for rendering it.
     out property <length> scene-width: mv.width;
     out property <length> scene-height: mv.height;
@@ -1976,6 +2012,7 @@ export component AppWindow inherits Window {
                     visible: root.view == 1;
                     scene: root.scene;
                     has-3d: root.has-3d;
+                    camera-mode: root.camera-mode;
                     note: I18n.t.view-missing;
                     orbit(dx, dy) => {
                         root.orbit(dx, dy);

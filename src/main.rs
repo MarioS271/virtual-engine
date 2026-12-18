@@ -25,6 +25,9 @@ use std::time::{Duration, Instant};
 slint::include_modules!();
 
 const HINT_DURATION: Duration = Duration::from_millis(2500);
+/// What full stick travel does to the camera, per second, in pixels of a mouse drag or scroll.
+const PAD_ORBIT_SPEED: f32 = 420.0;
+const PAD_ZOOM_SPEED: f32 = 700.0;
 /// Simulation speed per slow-motion step of the UI.
 const TIME_SCALES: [f32; 7] = [1.0, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01];
 
@@ -74,6 +77,7 @@ fn ui_text(lang: Lang) -> UiText {
             "The 3D view needs a graphics card with Vulkan, Metal, DirectX 12 or OpenGL ES.",
         ),
         view_controls: t("Ziehen: drehen\nMausrad: zoomen\nDoppelklick: Ansicht zurücksetzen", "Drag: rotate\nScroll wheel: zoom\nDouble-click: reset view"),
+        camera_mode: t("Kamera · rechter Stick drehen · linker Stick zoomen", "Camera · right stick rotate · left stick zoom"),
         engine: t("MOTOR", "ENGINE"),
         rpm: t("DREHZAHL", "ENGINE SPEED"),
         rpm_unit: t("U/min", "rpm"),
@@ -399,6 +403,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut gamepads = Gamepads::new().map_err(|err| eprintln!("Controller nicht verfügbar: {err}")).ok();
     let mut pad_actions = Vec::new();
 
+    // Camera mode of the controller's sticks (engine view only).
+    let mut camera_mode = false;
+    let mut last_tick = Instant::now();
+
     let timer = Timer::default();
     let last_hint = Cell::new(0u32);
     let hint_since = Cell::new(None::<Instant>);
@@ -410,12 +418,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let lang = lang.clone();
         let hint_shown = hint_shown.clone();
         let pad_used = pad_used.clone();
+        let view3d = view3d.clone();
         move || {
             let Some(ui) = ui.upgrade() else { return };
             let lang = lang.get();
+            let now = Instant::now();
+            let dt = now.duration_since(last_tick).as_secs_f32().min(0.05);
+            last_tick = now;
 
             if let Some(pads) = gamepads.as_mut() {
-                let pos = pads.poll(&mut pad_actions);
+                let camera = camera_mode && ui.get_view() == 1;
+                let state = pads.poll(&mut pad_actions, !camera);
+                let pos = state.pedals;
                 let mut p = pedals.borrow_mut();
                 if pos != p.pads {
                     if pos != Pedals::default() {
@@ -431,7 +445,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         PadAction::ShiftDown => _ = shared.shift.fetch_sub(1, Relaxed),
                         PadAction::Ignition => shared.ignition.store(true, Relaxed),
                         PadAction::Repair => shared.repair.store(true, Relaxed),
-                        PadAction::ToggleView => ui.set_view(1 - ui.get_view()),
+                        PadAction::ToggleCamera => camera_mode = !camera_mode && ui.get_view() == 1,
+                        PadAction::ToggleView => {
+                            ui.set_view(1 - ui.get_view());
+                            camera_mode = false;
+                        }
                         PadAction::Slower | PadAction::Faster => {
                             let step = ui.get_time_step() + if matches!(action, PadAction::Slower) { 1 } else { -1 };
                             ui.set_time_step(step.clamp(0, TIME_SCALES.len() as i32 - 1));
@@ -439,6 +457,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                 }
+
+                let camera = camera_mode && ui.get_view() == 1;
+                if camera && let Some(v) = view3d.borrow_mut().as_mut() {
+                    let s = state.sticks;
+                    v.orbit(s.right_x * PAD_ORBIT_SPEED * dt, -s.right_y * PAD_ORBIT_SPEED * dt);
+                    v.zoom(s.left_y * PAD_ZOOM_SPEED * dt);
+                }
+                ui.set_camera_mode(camera);
             }
 
             let spec = &specs[shared.engine.load(Relaxed).min(specs.len() - 1)];
