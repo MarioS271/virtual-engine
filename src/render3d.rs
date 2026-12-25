@@ -103,7 +103,7 @@ struct Targets {
 pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    meshes: [GpuMesh; 3],
+    meshes: [GpuMesh; 4],
     solid: wgpu::RenderPipeline,
     ghost: wgpu::RenderPipeline,
     glow: wgpu::RenderPipeline,
@@ -197,6 +197,65 @@ fn sphere(rings: u32, seg: u32) -> (Vec<Vertex>, Vec<u32>) {
     (v, i)
 }
 
+fn triangle(v: &mut Vec<Vertex>, i: &mut Vec<u32>, a: Vec3, mut b: Vec3, mut c: Vec3, outward: Vec3) {
+    let mut normal = (b - a).cross(c - a);
+    if normal.dot(outward) < 0.0 {
+        std::mem::swap(&mut b, &mut c);
+        normal = -normal;
+    }
+    let base = v.len() as u32;
+    for point in [a, b, c] {
+        v.push(Vertex { pos: point.to_array(), nrm: normal.normalize_or_zero().to_array() });
+    }
+    i.extend([base, base + 1, base + 2]);
+}
+
+fn car_body() -> (Vec<Vertex>, Vec<u32>) {
+    let sections = [
+        (-0.50, 0.24, -0.32, -0.10),
+        (-0.42, 0.42, -0.48, 0.30),
+        (-0.20, 0.48, -0.50, 0.42),
+        (0.12, 0.47, -0.50, 0.36),
+        (0.40, 0.36, -0.42, 0.20),
+        (0.50, 0.20, -0.22, -0.02),
+    ];
+    let profile = |width: f32, bottom: f32, top: f32| [
+        Vec2::new(-width, bottom),
+        Vec2::new(-width, bottom * 0.55 + top * 0.45),
+        Vec2::new(-width * 0.65, top),
+        Vec2::new(width * 0.65, top),
+        Vec2::new(width, bottom * 0.55 + top * 0.45),
+        Vec2::new(width, bottom),
+    ];
+    let mut v = Vec::new();
+    let mut i = Vec::new();
+    for pair in sections.windows(2) {
+        let (z0, w0, b0, t0) = pair[0];
+        let (z1, w1, b1, t1) = pair[1];
+        let p0 = profile(w0, b0, t0);
+        let p1 = profile(w1, b1, t1);
+        for edge in 0..p0.len() {
+            let next = (edge + 1) % p0.len();
+            let a = Vec3::new(p0[edge].x, p0[edge].y, z0);
+            let b = Vec3::new(p0[next].x, p0[next].y, z0);
+            let c = Vec3::new(p1[next].x, p1[next].y, z1);
+            let d = Vec3::new(p1[edge].x, p1[edge].y, z1);
+            let outward = (a + b + c + d) * 0.25;
+            triangle(&mut v, &mut i, a, b, c, Vec3::new(outward.x, outward.y, 0.0));
+            triangle(&mut v, &mut i, a, c, d, Vec3::new(outward.x, outward.y, 0.0));
+        }
+    }
+    for (section, sign) in [(sections[0], -1.0), (sections[5], 1.0)] {
+        let (z, width, bottom, top) = section;
+        let ring = profile(width, bottom, top).map(|p| Vec3::new(p.x, p.y, z));
+        let center = ring.iter().copied().sum::<Vec3>() / ring.len() as f32;
+        for edge in 0..ring.len() {
+            triangle(&mut v, &mut i, center, ring[edge], ring[(edge + 1) % ring.len()], Vec3::Z * sign);
+        }
+    }
+    (v, i)
+}
+
 /// Halton low-discrepancy sequence, for the sub-pixel jitter.
 fn halton(mut i: u32, base: u32) -> f32 {
     let (mut f, mut r) = (1.0, 0.0);
@@ -215,7 +274,7 @@ impl Renderer {
             ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&i), usage: wgpu::BufferUsages::INDEX }),
             count: i.len() as u32,
         };
-        let meshes = [upload(cube()), upload(cylinder(40)), upload(sphere(16, 28))];
+        let meshes = [upload(cube()), upload(cylinder(40)), upload(sphere(16, 28)), upload(car_body())];
 
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("globals"),

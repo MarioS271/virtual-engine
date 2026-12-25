@@ -23,6 +23,8 @@ pub enum Mesh {
     Cylinder = 1,
     /// Sphere of diameter 1.
     Sphere = 2,
+    /// Low-poly coupe shell, with a tapered nose and rear deck.
+    CarBody = 3,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -2828,24 +2830,25 @@ impl EngineModel {
         let width = road.track;
         let r = road.wheel_r;
         // A low continuous body shell covers the frame; the dark cabin defines a coupe.
-        let ellipsoid = |center: Vec3, scale: Vec3| {
-            Mat4::from_scale_rotation_translation(scale, Quat::IDENTITY, center)
-        };
-        let shell = Vec3::new(0.0, ground + r, mid);
-        o.solid(
-            Mesh::Sphere,
-            ellipsoid(shell, Vec3::new(width * 0.92, r * 1.45, wheelbase * 0.93)),
-            lacquer,
+        let shell = Mat4::from_scale_rotation_translation(
+            Vec3::new(width, r * 1.2, wheelbase),
+            Quat::IDENTITY,
+            Vec3::new(0.0, ground + r, mid),
         );
+        o.solid(Mesh::CarBody, shell, lacquer);
         let cabin = Vec3::new(0.0, ground + r * 1.75, mid - wheelbase * 0.015);
         o.solid(
             Mesh::Sphere,
-            ellipsoid(cabin, Vec3::new(width * 0.58, r * 0.82, wheelbase * 0.30)),
+            Mat4::from_scale_rotation_translation(
+                Vec3::new(width * 0.58, r * 0.82, wheelbase * 0.30),
+                Quat::IDENTITY,
+                cabin,
+            ),
             glass,
         );
 
         for side in [-1.0f32, 1.0] {
-            let light = Vec3::new(side * width * 0.34, ground + r * 1.45, road.front_z - 0.015);
+            let light = Vec3::new(side * width * 0.14, ground + r * 0.94, road.front_z - 0.015);
             o.solid(
                 Mesh::Cube,
                 cuboid(
@@ -2853,11 +2856,11 @@ impl EngineModel {
                     Vec3::X,
                     Vec3::Y,
                     Vec3::Z,
-                    Vec3::new(width * 0.10, r * 0.05, 0.025),
+                    Vec3::new(width * 0.07, r * 0.045, 0.025),
                 ),
                 material(0.82, 0.90, 1.0, 0.25, 0.2),
             );
-            let tail = Vec3::new(side * width * 0.34, ground + r * 1.45, road.rear_z + 0.015);
+            let tail = Vec3::new(side * width * 0.14, ground + r * 0.94, road.rear_z + 0.015);
             o.solid(
                 Mesh::Cube,
                 cuboid(
@@ -2865,7 +2868,7 @@ impl EngineModel {
                     Vec3::X,
                     Vec3::Y,
                     Vec3::Z,
-                    Vec3::new(width * 0.10, r * 0.05, 0.025),
+                    Vec3::new(width * 0.07, r * 0.045, 0.025),
                 ),
                 material(0.72, 0.025, 0.018, 0.25, 0.25),
             );
