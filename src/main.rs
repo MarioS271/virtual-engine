@@ -6,6 +6,7 @@ mod i18n;
 mod load;
 mod model3d;
 mod render3d;
+mod setup;
 mod shared;
 mod sim;
 mod synth;
@@ -28,9 +29,13 @@ const HINT_DURATION: Duration = Duration::from_millis(2500);
 /// Simulation speed per slow-motion step of the UI.
 const TIME_SCALES: [f32; 7] = [1.0, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01];
 
-
 fn strings(items: &[&str]) -> ModelRc<SharedString> {
-    ModelRc::new(VecModel::from(items.iter().map(|&s| s.into()).collect::<Vec<SharedString>>()))
+    ModelRc::new(VecModel::from(
+        items
+            .iter()
+            .map(|&s| s.into())
+            .collect::<Vec<SharedString>>(),
+    ))
 }
 
 /// Every fixed text of the UI in `lang`.
@@ -38,7 +43,17 @@ fn ui_text(lang: Lang) -> UiText {
     let t = |de, en| SharedString::from(lang.pick(de, en));
     let slow: Vec<String> = TIME_SCALES
         .iter()
-        .map(|&s| if s == 1.0 { lang.pick("Echtzeit", "Real time").to_string() } else { format!("{} 1/{}", lang.pick("Zeitlupe", "Slow motion"), (1.0 / s).round()) })
+        .map(|&s| {
+            if s == 1.0 {
+                lang.pick("Echtzeit", "Real time").to_string()
+            } else {
+                format!(
+                    "{} 1/{}",
+                    lang.pick("Zeitlupe", "Slow motion"),
+                    (1.0 / s).round()
+                )
+            }
+        })
         .collect();
     UiText {
         state_off: t("Aus", "Off"),
@@ -51,35 +66,91 @@ fn ui_text(lang: Lang) -> UiText {
         volume: t("Lautstärke", "Volume"),
         language: t("Sprache", "Language"),
         pops: t("Schubknallen", "Overrun pops"),
-        pops_desc: t("Knallen und Knistern im Auspuff beim Gaswegnehmen und am Begrenzer", "Pops and crackles from the exhaust when lifting off and on the limiter"),
+        pops_desc: t(
+            "Knallen und Knistern im Auspuff beim Gaswegnehmen und am Begrenzer",
+            "Pops and crackles from the exhaust when lifting off and on the limiter",
+        ),
         limiter: t("Drehzahlbegrenzer", "Rev limiter"),
-        limiter_desc: t("Ohne Begrenzer kann der Motor überdrehen und platzen", "Without the limiter the engine can overrev and blow up"),
+        limiter_desc: t(
+            "Ohne Begrenzer kann der Motor überdrehen und platzen",
+            "Without the limiter the engine can overrev and blow up",
+        ),
         traction: t("Traktionskontrolle", "Traction control"),
-        traction_desc: t("Nimmt Leistung weg, wenn die Räder durchdrehen. Aus: Burnouts", "Takes power away when the wheels spin. Off: burnouts"),
+        traction_desc: t(
+            "Nimmt Leistung weg, wenn die Räder durchdrehen. Aus: Burnouts",
+            "Takes power away when the wheels spin. Off: burnouts",
+        ),
         quickshift: t("Quickshifter", "Quickshifter"),
         quickshift_desc: t(
             "Gangwechsel ohne Kupplung, mit Zündunterbrechung und Zwischengas. Zum Anfahren braucht es die Kupplung",
             "Gear changes without the clutch, with ignition cut and throttle blip. Pulling away needs the clutch",
         ),
+        rain: t("Regen / nasse Fahrbahn", "Rain / wet road"),
+        rain_desc: t(
+            "Weniger Grip; bei hoher Geschwindigkeit und wenig Profil droht Aquaplaning",
+            "Less grip; high speed and shallow tread increase aquaplaning",
+        ),
+        tire_tread: t("Reifenprofiltiefe", "Tyre tread remaining"),
+        tire_tread_desc: t(
+            "Regelt das Profil aller Reifen; Resttiefe steht in der Fahrzeugkarte",
+            "Adjusts tread on all tyres; remaining depth is shown on the vehicle card",
+        ),
+        body_view: t("Karosserie", "Body"),
+        body_view_desc: t(
+            "Karosserie ein- oder ausblenden",
+            "Show or hide the body shell",
+        ),
+        transmission_view: t("Getriebe", "Transmission"),
+        transmission_view_desc: t(
+            "Getriebe und Antriebswellen ein- oder ausblenden",
+            "Show or hide the gearbox and driveshafts",
+        ),
+        tires_view: t("Reifen", "Tyres"),
+        tires_view_desc: t(
+            "Reifen und Bremsen ein- oder ausblenden",
+            "Show or hide tyres and brakes",
+        ),
+        water_depth: t("Wassertiefe", "Water depth"),
+        water_depth_desc: t(
+            "Stehendes Wasser auf der Fahrbahn, 0 bis 8 mm",
+            "Standing water on the road, 0 to 8 mm",
+        ),
+        save_setup: t("Fahrzeug-Setup speichern", "Save vehicle setup"),
         turbo_sound: t("Turbo-Geräusch", "Turbo sound"),
-        turbo_sound_desc: t("Pfeifen, und was beim Gaswegnehmen passiert", "Whistle, and what happens when lifting off"),
-        turbo_sound_none: t("Wirkt nur bei Turbomotoren", "Only affects turbocharged engines"),
+        turbo_sound_desc: t(
+            "Pfeifen, und was beim Gaswegnehmen passiert",
+            "Whistle, and what happens when lifting off",
+        ),
+        turbo_sound_none: t(
+            "Wirkt nur bei Turbomotoren",
+            "Only affects turbocharged engines",
+        ),
         turbo_sounds: strings(&[lang.pick("Aus", "Off"), "Pssh", "Stututu"]),
         new_engine: t("Neuen Motor einbauen", "Fit a new engine"),
         views: strings(&["Cockpit", lang.pick("Motor", "Engine")]),
         view_title: t("3D-Motoransicht", "3D engine view"),
-        view_desc: t("Kurbelwelle, Pleuel, Kolben und Ventile, live und synchron zum Sound", "Crankshaft, rods, pistons and valves, live and in sync with the sound"),
+        view_desc: t(
+            "Kurbelwelle, Pleuel, Kolben und Ventile, live und synchron zum Sound",
+            "Crankshaft, rods, pistons and valves, live and in sync with the sound",
+        ),
         view_missing: t(
             "Die 3D-Ansicht braucht eine Grafikkarte mit Vulkan, Metal, DirectX 12 oder OpenGL ES.",
             "The 3D view needs a graphics card with Vulkan, Metal, DirectX 12 or OpenGL ES.",
         ),
-        view_controls: t("Ziehen: drehen\nMausrad: zoomen\nDoppelklick: Ansicht zurücksetzen", "Drag: rotate\nScroll wheel: zoom\nDouble-click: reset view"),
+        view_controls: t(
+            "Ziehen: drehen · Mausrad: zoomen\n←/→: lenken · Doppelklick: zurücksetzen",
+            "Drag: rotate · Scroll: zoom\n←/→: steer · Double-click: reset",
+        ),
         engine: t("MOTOR", "ENGINE"),
         rpm: t("DREHZAHL", "ENGINE SPEED"),
         rpm_unit: t("U/min", "rpm"),
         rpm_dial_unit: t("U/MIN · ×1000", "RPM · ×1000"),
         gear: t("GANG", "GEAR"),
         shift: t("schalten  (alternativ I / K)", "shift  (or I / K)"),
+        drivetrain_label: t("ANTRIEB", "DRIVETRAIN"),
+        drivetrain_name: t("Allrad", "AWD"),
+        front_tire_label: t("VORN", "FRONT"),
+        rear_tire_label: t("HINTEN", "REAR"),
         boost: t("LADEDRUCK", "BOOST"),
         pedals: t("PEDALE", "PEDALS"),
         clutch: t("Kupplung", "Clutch"),
@@ -95,7 +166,7 @@ fn ui_text(lang: Lang) -> UiText {
 }
 
 /// Pedal positions asked for by the keyboard (0 or 1) and by game controllers; the
-/// simulation gets the larger of the two.
+/// simulation gets the larger of the two. Steering uses the strongest absolute input.
 #[derive(Default)]
 struct PedalInput {
     keys: Pedals,
@@ -114,6 +185,12 @@ impl PedalInput {
         shared.gas.store(self.keys.gas.max(self.pads.gas));
         shared.clutch.store(self.keys.clutch.max(self.pads.clutch));
         shared.brake.store(self.keys.brake.max(self.pads.brake));
+        let steering = if self.keys.steer.abs() >= self.pads.steer.abs() {
+            self.keys.steer
+        } else {
+            self.pads.steer
+        };
+        shared.steering_input.store(steering);
         shared.clutch_by_key.store(self.clutch_by_key, Relaxed);
     }
 }
@@ -122,27 +199,60 @@ impl PedalInput {
 /// of a game controller instead of keys.
 fn hint_text(code: u32, lang: Lang, pad: bool) -> &'static str {
     match (code, pad) {
-        (1, false) => lang.pick("Kupplung treten (Shift), um zu schalten", "Press the clutch (Shift) to change gear"),
-        (1, true) => lang.pick("Kupplung treten (linker Stick nach unten), um zu schalten", "Press the clutch (left stick down) to change gear"),
-        (2, false) => lang.pick("Motor abgewürgt · E zum Starten", "Engine stalled · E to start"),
-        (2, true) => lang.pick("Motor abgewürgt · Start zum Starten", "Engine stalled · Start to start"),
-        (3, _) => lang.pick("Zum Starten Kupplung treten oder Leerlauf einlegen", "Press the clutch or select neutral to start"),
-        (4, false) => lang.pick("Motorschaden · R für einen neuen Motor", "Engine blown · R for a new engine"),
-        (4, true) => lang.pick("Motorschaden · Select für einen neuen Motor", "Engine blown · Select for a new engine"),
+        (1, false) => lang.pick(
+            "Kupplung treten (Shift), um zu schalten",
+            "Press the clutch (Shift) to change gear",
+        ),
+        (1, true) => lang.pick(
+            "Kupplung treten (linker Stick nach unten), um zu schalten",
+            "Press the clutch (left stick down) to change gear",
+        ),
+        (2, false) => lang.pick(
+            "Motor abgewürgt · E zum Starten",
+            "Engine stalled · E to start",
+        ),
+        (2, true) => lang.pick(
+            "Motor abgewürgt · Start zum Starten",
+            "Engine stalled · Start to start",
+        ),
+        (3, _) => lang.pick(
+            "Zum Starten Kupplung treten oder Leerlauf einlegen",
+            "Press the clutch or select neutral to start",
+        ),
+        (4, false) => lang.pick(
+            "Motorschaden · R für einen neuen Motor",
+            "Engine blown · R for a new engine",
+        ),
+        (4, true) => lang.pick(
+            "Motorschaden · Select für einen neuen Motor",
+            "Engine blown · Select for a new engine",
+        ),
         (5, _) => lang.pick("Zu schnell zum Runterschalten", "Too fast to shift down"),
         _ => "",
     }
 }
 
 /// Sets every text of the UI that depends on the language.
-fn show_language(ui: &AppWindow, lang: Lang, specs: &[engines::EngineSpec], engine: usize, audio_error: Option<&str>) {
+fn show_language(
+    ui: &AppWindow,
+    lang: Lang,
+    specs: &[engines::EngineSpec],
+    engine: usize,
+    audio_error: Option<&str>,
+) {
     ui.global::<I18n>().set_t(ui_text(lang));
     ui.set_language(lang.index() as i32);
     let entries: Vec<EngineEntry> = specs
         .iter()
         .map(|e| EngineEntry {
             name: e.name.get(lang).into(),
-            sub: format!("{} · {} {}", e.load.name().get(lang), lang.number(e.max_power_kw() * 1.36, 0), lang.pick("PS", "hp")).into(),
+            sub: format!(
+                "{} · {} {}",
+                e.load.name().get(lang),
+                lang.number(e.max_power_kw() * 1.36, 0),
+                lang.pick("PS", "hp")
+            )
+            .into(),
         })
         .collect();
     ui.set_engines(ModelRc::new(VecModel::from(entries)));
@@ -171,7 +281,15 @@ fn show_engine(ui: &AppWindow, e: &engines::EngineSpec, lang: Lang) {
     let n = |v, decimals| lang.number(v, decimals);
     ui.set_info_layout(e.layout.get(lang).into());
     ui.set_info_disp(format!("{} l", n(e.displacement_l, 1)).into());
-    ui.set_info_power(format!("{} {} · {} kW", n(kw * 1.36, 0), lang.pick("PS", "hp"), n(kw, 0)).into());
+    ui.set_info_power(
+        format!(
+            "{} {} · {} kW",
+            n(kw * 1.36, 0),
+            lang.pick("PS", "hp"),
+            n(kw, 0)
+        )
+        .into(),
+    );
     ui.set_info_torque(format!("{} Nm", n(e.max_torque(), 0)).into());
     ui.set_info_redline(format!("{} {}", n(e.redline_rpm, 0), lang.pick("U/min", "rpm")).into());
     ui.set_info_charge(match &e.turbo {
@@ -185,6 +303,62 @@ fn show_engine(ui: &AppWindow, e: &engines::EngineSpec, lang: Lang) {
         Lang::En => format!("{gears}-speed"),
     };
     ui.set_info_car(format!("{} · {gearbox}", e.load.describe(lang)).into());
+    match e.load.tires() {
+        Some((front, rear)) => {
+            let (front_tread, rear_tread) = e.load.tread_depths_mm().unwrap_or((0.0, 0.0));
+            ui.set_info_front_tire(
+                format!("{} · {} mm", front.get(lang), n(front_tread, 1)).into(),
+            );
+            ui.set_info_rear_tire(format!("{} · {} mm", rear.get(lang), n(rear_tread, 1)).into());
+            ui.set_has_tires(true);
+        }
+        None => {
+            ui.set_info_front_tire("".into());
+            ui.set_info_rear_tire("".into());
+            ui.set_has_tires(false);
+        }
+    }
+}
+
+fn apply_setup(ui: &AppWindow, shared: &Shared, setup: setup::VehicleSetup) {
+    shared.drivetrain.store(setup.drivetrain, Relaxed);
+    shared.pops_on.store(setup.pops, Relaxed);
+    shared.limiter_on.store(setup.limiter, Relaxed);
+    shared.traction_on.store(setup.traction, Relaxed);
+    shared.quickshift_on.store(setup.quickshift, Relaxed);
+    shared.rain_on.store(setup.rain, Relaxed);
+    shared.tread_remaining.store(setup.tread_remaining);
+    shared.water_depth_mm.store(setup.water_depth_mm);
+    shared.body_on.store(setup.body, Relaxed);
+    shared.transmission_on.store(setup.transmission, Relaxed);
+    shared.tires_on.store(setup.tires, Relaxed);
+    shared.turbo_sound.store(setup.turbo_sound, Relaxed);
+
+    ui.set_pops_enabled(setup.pops);
+    ui.set_limiter_enabled(setup.limiter);
+    ui.set_traction_enabled(setup.traction);
+    ui.set_quickshift_enabled(setup.quickshift);
+    ui.set_rain_enabled(setup.rain);
+    ui.set_tread_remaining(setup.tread_remaining);
+    ui.set_water_depth(setup.water_depth_mm / 8.0);
+    ui.set_body_visible(setup.body);
+    ui.set_transmission_visible(setup.transmission);
+    ui.set_tires_visible(setup.tires);
+    ui.set_turbo_sound(setup.turbo_sound);
+}
+
+fn restore_setup(ui: &AppWindow, shared: &Shared, name: &str, lang: Lang) {
+    match setup::load(name) {
+        Ok(Some(setup)) => apply_setup(ui, shared, setup),
+        Ok(None) => {}
+        Err(error) => {
+            eprintln!("Fahrzeug-Setup konnte nicht geladen werden: {error}");
+            ui.set_setup_status(
+                lang.pick("Setup konnte nicht geladen werden", "Could not load setup")
+                    .into(),
+            );
+        }
+    }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -192,7 +366,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let shared = Arc::new(Shared::new());
 
     // The engine view renders with wgpu on Slint's own device; without it, a placeholder shows.
-    let wgpu_ready = slint::BackendSelector::new().require_wgpu_30(slint::wgpu_30::WGPUConfiguration::default()).select();
+    let wgpu_ready = slint::BackendSelector::new()
+        .require_wgpu_30(slint::wgpu_30::WGPUConfiguration::default())
+        .select();
     if let Err(err) = &wgpu_ready {
         eprintln!("3D-Ansicht nicht verfügbar: {err}");
     }
@@ -212,6 +388,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let audio_error = Rc::new(audio_error);
     show_language(&ui, lang.get(), &specs, 0, audio_error.as_deref());
+    restore_setup(&ui, &shared, &specs[0].name.en, lang.get());
 
     // Code of the hint on screen, 0 for none; the language switch translates it.
     let hint_shown = Rc::new(Cell::new(0u32));
@@ -240,9 +417,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let shared = shared.clone();
         let lang = lang.clone();
         move |i| {
-            shared.engine.store(i as usize, Relaxed);
+            let i = (i as usize).min(specs.len() - 1);
+            shared.engine.store(i, Relaxed);
             if let Some(ui) = ui.upgrade() {
-                show_engine(&ui, &specs[i as usize], lang.get());
+                show_engine(&ui, &specs[i], lang.get());
+                ui.set_setup_status("".into());
+                restore_setup(&ui, &shared, &specs[i].name.en, lang.get());
             }
         }
     });
@@ -283,8 +463,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 "ignition" if fresh => shared.ignition.store(true, Relaxed),
                 "repair" if fresh => shared.repair.store(true, Relaxed),
+                "drivetrain" if fresh => {
+                    let mode = shared::Drivetrain::from_i32(shared.drivetrain.load(Relaxed)).next();
+                    shared.drivetrain.store(mode as i32, Relaxed);
+                }
                 _ => {}
             }
+            let keys = held.borrow();
+            let left = keys.iter().any(|key| key.as_str() == "steer-left");
+            let right = keys.iter().any(|key| key.as_str() == "steer-right");
+            p.keys.steer = (if right { 1.0 } else { 0.0 }) - (if left { 1.0 } else { 0.0 });
             p.publish(&shared);
         }
     });
@@ -296,9 +484,65 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let Some(ui) = ui.upgrade() else { return };
             shared.pops_on.store(ui.get_pops_enabled(), Relaxed);
             shared.limiter_on.store(ui.get_limiter_enabled(), Relaxed);
-            shared.quickshift_on.store(ui.get_quickshift_enabled(), Relaxed);
+            shared
+                .quickshift_on
+                .store(ui.get_quickshift_enabled(), Relaxed);
             shared.traction_on.store(ui.get_traction_enabled(), Relaxed);
+            shared.rain_on.store(ui.get_rain_enabled(), Relaxed);
+            shared
+                .tread_remaining
+                .store(ui.get_tread_remaining().clamp(0.0, 1.0));
+            shared
+                .water_depth_mm
+                .store(ui.get_water_depth().clamp(0.0, 1.0) * 8.0);
+            shared.body_on.store(ui.get_body_visible(), Relaxed);
+            shared
+                .transmission_on
+                .store(ui.get_transmission_visible(), Relaxed);
+            shared.tires_on.store(ui.get_tires_visible(), Relaxed);
             shared.turbo_sound.store(ui.get_turbo_sound(), Relaxed);
+            ui.set_setup_status("".into());
+        }
+    });
+
+    ui.on_save_setup({
+        let ui = ui.as_weak();
+        let specs = specs.clone();
+        let shared = shared.clone();
+        let lang = lang.clone();
+        move || {
+            let Some(ui) = ui.upgrade() else { return };
+            let engine = shared.engine.load(Relaxed).min(specs.len() - 1);
+            let setup = setup::VehicleSetup {
+                drivetrain: shared.drivetrain.load(Relaxed),
+                pops: shared.pops_on.load(Relaxed),
+                limiter: shared.limiter_on.load(Relaxed),
+                traction: shared.traction_on.load(Relaxed),
+                quickshift: shared.quickshift_on.load(Relaxed),
+                rain: shared.rain_on.load(Relaxed),
+                tread_remaining: shared.tread_remaining.load().clamp(0.0, 1.0),
+                water_depth_mm: shared.water_depth_mm.load().clamp(0.0, 8.0),
+                body: shared.body_on.load(Relaxed),
+                transmission: shared.transmission_on.load(Relaxed),
+                tires: shared.tires_on.load(Relaxed),
+                turbo_sound: shared.turbo_sound.load(Relaxed),
+            };
+            match setup::save(&specs[engine].name.en, setup) {
+                Ok(()) => {
+                    ui.set_setup_status(lang.get().pick("Setup gespeichert", "Setup saved").into())
+                }
+                Err(error) => {
+                    eprintln!("Fahrzeug-Setup konnte nicht gespeichert werden: {error}");
+                    ui.set_setup_status(
+                        lang.get()
+                            .pick(
+                                "Setup konnte nicht gespeichert werden",
+                                "Could not save setup",
+                            )
+                            .into(),
+                    );
+                }
+            }
         }
     });
 
@@ -339,7 +583,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             match (state, api) {
                 (RenderingState::RenderingSetup, GraphicsAPI::WGPU30 { device, queue, .. }) => {
                     let idx = shared.engine.load(Relaxed).min(specs.len() - 1);
-                    *view3d.borrow_mut() = Some(view3d::View3d::new(device, queue, &specs[idx], idx));
+                    *view3d.borrow_mut() =
+                        Some(view3d::View3d::new(device, queue, &specs[idx], idx));
                     ui.set_has_3d(true);
                 }
                 (RenderingState::BeforeRendering, _) if ui.get_view() == 1 => {
@@ -352,7 +597,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     let bg = ui.get_scene_bg();
                     let hud = (104.0 * sf / h).min(0.5);
-                    let tex = view.frame(&shared, &specs, w.round() as u32, h.round() as u32, [bg.red(), bg.green(), bg.blue()], hud);
+                    let tex = view.frame(
+                        &shared,
+                        &specs,
+                        w.round() as u32,
+                        h.round() as u32,
+                        [bg.red(), bg.green(), bg.blue()],
+                        hud,
+                    );
                     match slint::Image::try_from(tex) {
                         Ok(img) => ui.set_scene(img),
                         Err(err) => eprintln!("3D-Bild nicht übernommen: {err}"),
@@ -396,7 +648,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    let mut gamepads = Gamepads::new().map_err(|err| eprintln!("Controller nicht verfügbar: {err}")).ok();
+    let mut gamepads = Gamepads::new()
+        .map_err(|err| eprintln!("Controller nicht verfügbar: {err}"))
+        .ok();
     let mut pad_actions = Vec::new();
 
     let timer = Timer::default();
@@ -433,7 +687,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         PadAction::Repair => shared.repair.store(true, Relaxed),
                         PadAction::ToggleView => ui.set_view(1 - ui.get_view()),
                         PadAction::Slower | PadAction::Faster => {
-                            let step = ui.get_time_step() + if matches!(action, PadAction::Slower) { 1 } else { -1 };
+                            let step = ui.get_time_step()
+                                + if matches!(action, PadAction::Slower) {
+                                    1
+                                } else {
+                                    -1
+                                };
                             ui.set_time_step(step.clamp(0, TIME_SCALES.len() as i32 - 1));
                             ui.invoke_time_changed();
                         }
@@ -442,13 +701,49 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
 
             let spec = &specs[shared.engine.load(Relaxed).min(specs.len() - 1)];
+            let tread_remaining = shared.tread_remaining.load().clamp(0.0, 1.0);
+            ui.set_rain_enabled(shared.rain_on.load(Relaxed));
+            ui.set_tread_remaining(tread_remaining);
+            ui.set_water_depth((shared.water_depth_mm.load() / 8.0).clamp(0.0, 1.0));
+            ui.set_body_visible(shared.body_on.load(Relaxed));
+            ui.set_transmission_visible(shared.transmission_on.load(Relaxed));
+            ui.set_tires_visible(shared.tires_on.load(Relaxed));
+            if let Some((front, rear)) = spec.load.tires() {
+                let (front_mm, rear_mm) = spec.load.tread_depths_mm().unwrap_or((0.0, 0.0));
+                ui.set_info_front_tire(
+                    format!(
+                        "{} · {} mm",
+                        front.get(lang),
+                        lang.number(front_mm * tread_remaining, 1)
+                    )
+                    .into(),
+                );
+                ui.set_info_rear_tire(
+                    format!(
+                        "{} · {} mm",
+                        rear.get(lang),
+                        lang.number(rear_mm * tread_remaining, 1)
+                    )
+                    .into(),
+                );
+            }
             ui.set_rpm(shared.rpm.load());
             ui.set_output(spec.load.reading(shared.out_speed.load()));
             ui.set_throttle(shared.throttle_pos.load());
             ui.set_clutch(shared.clutch_pos.load());
             ui.set_brake(shared.brake_pos.load());
             let gear = shared.gear.load(Relaxed);
-            ui.set_gear(if gear == 0 { "N".into() } else { gear.to_string().into() });
+            ui.set_gear(if gear == 0 {
+                "N".into()
+            } else {
+                gear.to_string().into()
+            });
+            let drivetrain = match shared::Drivetrain::from_i32(shared.drivetrain.load(Relaxed)) {
+                shared::Drivetrain::Fwd => lang.pick("Vorderradantrieb", "FWD"),
+                shared::Drivetrain::Rwd => lang.pick("Hinterradantrieb", "RWD"),
+                shared::Drivetrain::Awd => lang.pick("Allradantrieb", "AWD"),
+            };
+            ui.set_drivetrain_name(drivetrain.into());
             let state = shared.state.load(Relaxed);
             ui.set_engine_state(state);
             ui.set_boom_t(shared.blown_time.load());
@@ -467,7 +762,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 hint_since.set(Some(Instant::now()));
                 hint_shown.set(shared.hint_code.load(Relaxed));
                 ui.set_hint(hint_text(hint_shown.get(), lang, pad_used.get()).into());
-            } else if hint_since.get().is_some_and(|t| t.elapsed() > HINT_DURATION) {
+            } else if hint_since
+                .get()
+                .is_some_and(|t| t.elapsed() > HINT_DURATION)
+            {
                 hint_since.set(None);
                 hint_shown.set(0);
                 ui.set_hint("".into());

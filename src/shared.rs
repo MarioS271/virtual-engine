@@ -44,6 +44,32 @@ pub enum TurboSound {
     Flutter = 2,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(i32)]
+pub enum Drivetrain {
+    Fwd = 0,
+    Rwd = 1,
+    Awd = 2,
+}
+
+impl Drivetrain {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Fwd => Self::Rwd,
+            Self::Rwd => Self::Awd,
+            Self::Awd => Self::Fwd,
+        }
+    }
+
+    pub fn from_i32(v: i32) -> Self {
+        match v {
+            1 => Self::Rwd,
+            2 => Self::Awd,
+            _ => Self::Fwd,
+        }
+    }
+}
+
 impl TurboSound {
     pub fn from_i32(v: i32) -> Self {
         match v {
@@ -79,7 +105,23 @@ pub struct Shared {
     pub quickshift_on: AtomicBool,
     /// Traction control: takes engine torque away while the tyres spin.
     pub traction_on: AtomicBool,
+    /// Wet road: reduces grip and enables speed- and tread-dependent aquaplaning.
+    pub rain_on: AtomicBool,
+    /// Fraction of the preset's original tyre tread remaining, 0..1.
+    pub tread_remaining: AtomicF32,
+    /// Standing water on the road in millimetres.
+    pub water_depth_mm: AtomicF32,
+    /// Steering-wheel request from keyboard or gamepad, -1..1.
+    pub steering_input: AtomicF32,
+    /// Road-wheel steering angle in radians, calculated by the load.
+    pub steering_angle: AtomicF32,
+    /// Visibility switches for the vehicle's optional 3D parts.
+    pub body_on: AtomicBool,
+    pub transmission_on: AtomicBool,
+    pub tires_on: AtomicBool,
     pub turbo_sound: AtomicI32,
+    /// Driven wheels: FWD, RWD or AWD.
+    pub drivetrain: AtomicI32,
     /// Simulation seconds per real second (1 = real time, 0.05 = 1/20 slow motion).
     pub time_scale: AtomicF32,
 
@@ -125,8 +167,13 @@ impl Shared {
         s.pops_on.store(true, Relaxed);
         s.limiter_on.store(true, Relaxed);
         s.traction_on.store(true, Relaxed);
+        s.tread_remaining.store(1.0);
+        s.water_depth_mm.store(3.0);
+        s.transmission_on.store(true, Relaxed);
+        s.tires_on.store(true, Relaxed);
         s.clutch_by_key.store(true, Relaxed);
         s.turbo_sound.store(TurboSound::BlowOff as i32, Relaxed);
+        s.drivetrain.store(Drivetrain::Awd as i32, Relaxed);
         s
     }
 

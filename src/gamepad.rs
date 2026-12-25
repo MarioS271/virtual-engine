@@ -7,6 +7,7 @@
 //! | right trigger           | throttle                  |
 //! | left trigger            | brake                     |
 //! | left stick down         | clutch                    |
+//! | left stick left / right | steering                  |
 //! | right stick up / down   | throttle / brake          |
 //! | right / left bumper     | shift up / down           |
 //! | D-pad up / down         | shift up / down           |
@@ -22,12 +23,13 @@ const STICK_DEADZONE: f32 = 0.15;
 /// Trigger travel ignored at the top, so a trigger at rest does not touch a pedal.
 const TRIGGER_DEADZONE: f32 = 0.04;
 
-/// Pedal positions the controllers ask for, 0..1.
+/// Pedal positions (0..1) and steering (-1..1) from a controller.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Pedals {
     pub gas: f32,
     pub clutch: f32,
     pub brake: f32,
+    pub steer: f32,
 }
 
 /// One-shot actions of the controller buttons.
@@ -48,7 +50,9 @@ pub struct Gamepads {
 
 impl Gamepads {
     pub fn new() -> Result<Self, gilrs::Error> {
-        Ok(Self { gilrs: Gilrs::new()? })
+        Ok(Self {
+            gilrs: Gilrs::new()?,
+        })
     }
 
     /// Takes in what happened since the last call: the actions of the buttons pressed, and the
@@ -64,12 +68,26 @@ impl Gamepads {
         }
         let mut p = Pedals::default();
         for (_, pad) in self.gilrs.gamepads() {
-            let trigger = |b| pad.button_data(b).map_or(0.0, |d| beyond(d.value(), TRIGGER_DEADZONE));
+            let trigger = |b| {
+                pad.button_data(b)
+                    .map_or(0.0, |d| beyond(d.value(), TRIGGER_DEADZONE))
+            };
             let left_y = pad.value(Axis::LeftStickY);
+            let left_x = pad.value(Axis::LeftStickX);
             let right_y = pad.value(Axis::RightStickY);
-            p.gas = p.gas.max(trigger(Button::RightTrigger2)).max(beyond(right_y, STICK_DEADZONE));
-            p.brake = p.brake.max(trigger(Button::LeftTrigger2)).max(beyond(-right_y, STICK_DEADZONE));
+            p.gas = p
+                .gas
+                .max(trigger(Button::RightTrigger2))
+                .max(beyond(right_y, STICK_DEADZONE));
+            p.brake = p
+                .brake
+                .max(trigger(Button::LeftTrigger2))
+                .max(beyond(-right_y, STICK_DEADZONE));
             p.clutch = p.clutch.max(beyond(-left_y, STICK_DEADZONE));
+            let steer = steering_axis(left_x);
+            if steer.abs() > p.steer.abs() {
+                p.steer = steer;
+            }
         }
         p
     }
@@ -78,6 +96,10 @@ impl Gamepads {
 /// Travel of an axis past its dead zone, scaled back to 0..1.
 fn beyond(v: f32, deadzone: f32) -> f32 {
     ((v - deadzone) / (1.0 - deadzone)).clamp(0.0, 1.0)
+}
+
+fn steering_axis(v: f32) -> f32 {
+    v.signum() * beyond(v.abs(), STICK_DEADZONE)
 }
 
 fn action_of(button: Button) -> Option<PadAction> {
@@ -104,5 +126,14 @@ mod tests {
         assert_eq!(beyond(1.0, STICK_DEADZONE), 1.0);
         assert!((beyond(0.575, STICK_DEADZONE) - 0.5).abs() < 1e-6);
         assert_eq!(beyond(0.02, TRIGGER_DEADZONE), 0.0);
+    }
+
+    #[test]
+    fn steering_dead_zone_preserves_direction() {
+        assert_eq!(steering_axis(0.1), 0.0);
+        assert_eq!(steering_axis(1.0), 1.0);
+        assert_eq!(steering_axis(-1.0), -1.0);
+        assert!((steering_axis(0.575) - 0.5).abs() < 1e-6);
+        assert!((steering_axis(-0.575) + 0.5).abs() < 1e-6);
     }
 }

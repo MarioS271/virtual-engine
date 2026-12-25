@@ -23,6 +23,19 @@ export struct UiText {
     traction-desc: string,
     quickshift: string,
     quickshift-desc: string,
+    rain: string,
+    rain-desc: string,
+    tire-tread: string,
+    tire-tread-desc: string,
+    body-view: string,
+    body-view-desc: string,
+    transmission-view: string,
+    transmission-view-desc: string,
+    tires-view: string,
+    tires-view-desc: string,
+    water-depth: string,
+    water-depth-desc: string,
+    save-setup: string,
     turbo-sound: string,
     turbo-sound-desc: string,
     turbo-sound-none: string,
@@ -39,6 +52,10 @@ export struct UiText {
     rpm-unit: string,
     rpm-dial-unit: string,
     gear: string,
+    drivetrain-label: string,
+    drivetrain-name: string,
+    front-tire-label: string,
+    rear-tire-label: string,
     shift: string,
     boost: string,
     pedals: string,
@@ -790,12 +807,21 @@ component OptionsButton inherits Rectangle {
     in-out property <bool> limiter;
     in-out property <bool> traction;
     in-out property <bool> quickshift;
+    in-out property <bool> rain;
+    in-out property <float> tread-remaining: 1;
+    in-out property <float> water-depth: 0.375;
+    in-out property <bool> body-visible: false;
+    in-out property <bool> transmission-visible: true;
+    in-out property <bool> tires-visible: true;
+    in-out property <string> setup-status;
     in-out property <int> turbo-sound;
     in property <bool> has-turbo;
+    in property <bool> has-tires;
     in-out property <float> volume;
     in property <[string]> languages;
     in-out property <int> language;
     callback edited();
+    callback save-setup();
     callback volume-edited(float);
     callback language-edited(int);
 
@@ -843,7 +869,7 @@ component OptionsButton inherits Rectangle {
         x: root.width - self.width;
         y: root.height + 8px;
         width: 340px;
-        height: 512px;
+        height: root.has-tires ? 820px : 660px;
         Rectangle {
             background: Theme.card-hi;
             border-radius: 14px;
@@ -913,6 +939,113 @@ component OptionsButton inherits Rectangle {
                     Switch {
                         on <=> root.quickshift;
                         toggled => {
+                            root.edited();
+                        }
+                    }
+                }
+
+                if root.has-tires: OptionRow {
+                    title: I18n.t.rain;
+                    desc: I18n.t.rain-desc;
+                    Switch {
+                        on <=> root.rain;
+                        toggled => {
+                            root.edited();
+                        }
+                    }
+                }
+
+                if root.has-tires: VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: I18n.t.tire-tread;
+                        color: Theme.text;
+                        font-size: 13px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: I18n.t.tire-tread-desc;
+                        color: Theme.muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                    VolumeSlider {
+                        value <=> root.tread-remaining;
+                        changed(v) => {
+                            root.tread-remaining = v;
+                            root.edited();
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 40px;
+                    border-radius: 10px;
+                    background: Theme.track;
+                    Text {
+                        text: I18n.t.save-setup;
+                        color: Theme.text;
+                        font-size: 12px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    TouchArea {
+                        clicked => { root.save-setup(); }
+                    }
+                }
+                Text {
+                    text: root.setup-status;
+                    color: Theme.muted;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+
+                if root.has-tires: OptionRow {
+                    title: I18n.t.body-view;
+                    desc: I18n.t.body-view-desc;
+                    Switch {
+                        on <=> root.body-visible;
+                        toggled => { root.edited(); }
+                    }
+                }
+
+                if root.has-tires: OptionRow {
+                    title: I18n.t.transmission-view;
+                    desc: I18n.t.transmission-view-desc;
+                    Switch {
+                        on <=> root.transmission-visible;
+                        toggled => { root.edited(); }
+                    }
+                }
+
+                if root.has-tires: OptionRow {
+                    title: I18n.t.tires-view;
+                    desc: I18n.t.tires-view-desc;
+                    Switch {
+                        on <=> root.tires-visible;
+                        toggled => { root.edited(); }
+                    }
+                }
+
+                if root.has-tires: VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: I18n.t.water-depth;
+                        color: Theme.text;
+                        font-size: 13px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: I18n.t.water-depth-desc;
+                        color: Theme.muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                    VolumeSlider {
+                        value <=> root.water-depth;
+                        changed(v) => {
+                            root.water-depth = v;
                             root.edited();
                         }
                     }
@@ -1204,6 +1337,10 @@ component MotorView inherits Rectangle {
     in property <float> output;
     in property <OutputGauge> output-gauge;
     in property <string> gear;
+    in property <string> drivetrain-name;
+    in property <string> front-tire;
+    in property <string> rear-tire;
+    in property <bool> has-tires;
     in property <float> throttle;
     in property <float> clutch;
     in property <float> brake;
@@ -1345,6 +1482,48 @@ component MotorView inherits Rectangle {
             text: I18n.t.view-controls;
             color: Theme.muted.with-alpha(0.7);
             font-size: 11px;
+        }
+    }
+
+    // Drivetrain and tyres stay visible over the 3D scene.
+    if root.has-tires: Rectangle {
+        x: parent.width - 210px;
+        y: 20px;
+        width: 188px;
+        height: 96px;
+        border-radius: 14px;
+        background: Theme.card.with-alpha(0.92);
+        border-width: 1px;
+        border-color: Theme.border;
+
+        VerticalLayout {
+            padding: 12px;
+            spacing: 6px;
+
+            HorizontalLayout {
+                spacing: 6px;
+                KeyCap {
+                    label: "O";
+                }
+                Text {
+                    text: root.drivetrain-name;
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                text: I18n.t.front-tire-label + ": " + root.front-tire;
+                color: Theme.muted;
+                font-size: 11px;
+            }
+            Text {
+                text: I18n.t.rear-tire-label + ": " + root.rear-tire;
+                color: Theme.muted;
+                font-size: 11px;
+            }
         }
     }
 
@@ -1537,6 +1716,7 @@ export component AppWindow inherits Window {
     in property <float> boost;
     in property <string> boost-text;
     in property <string> gear: "N";
+    in property <string> drivetrain-name: "AWD";
     in property <int> engine-state;
     in property <bool> limiter-blink;
     in property <string> hint;
@@ -1561,6 +1741,13 @@ export component AppWindow inherits Window {
     in-out property <bool> limiter-enabled: true;
     in-out property <bool> traction-enabled: true;
     in-out property <bool> quickshift-enabled: false;
+    in-out property <bool> rain-enabled: false;
+    in-out property <float> tread-remaining: 1;
+    in-out property <float> water-depth: 0.375;
+    in-out property <bool> body-visible: false;
+    in-out property <bool> transmission-visible: true;
+    in-out property <bool> tires-visible: true;
+    in-out property <string> setup-status: "";
     in-out property <int> turbo-sound: 1;
     in property <bool> has-turbo;
 
@@ -1577,12 +1764,16 @@ export component AppWindow inherits Window {
     in property <string> info-charge;
     in property <string> info-car-label;
     in property <string> info-car;
+    in property <string> info-front-tire;
+    in property <string> info-rear-tire;
+    in property <bool> has-tires;
 
     callback engine-picked(int);
     callback volume-changed(float);
     callback control(string, bool);
     callback release-all();
     callback options-changed();
+    callback save-setup();
     callback repair();
     callback time-changed();
     in-out property <int> time-step;
@@ -1608,6 +1799,14 @@ export component AppWindow inherits Window {
                 root.control("clutch", true);
                 return accept;
             }
+            if (event.text == Key.LeftArrow) {
+                root.control("steer-left", true);
+                return accept;
+            }
+            if (event.text == Key.RightArrow) {
+                root.control("steer-right", true);
+                return accept;
+            }
             if (event.text == "d" || event.text == "D") {
                 root.control("brake", true);
                 return accept;
@@ -1626,6 +1825,10 @@ export component AppWindow inherits Window {
             }
             if (event.text == "r" || event.text == "R") {
                 root.control("repair", true);
+                return accept;
+            }
+            if (event.text == "o" || event.text == "O") {
+                root.control("drivetrain", true);
                 return accept;
             }
             if (event.text == "m" || event.text == "M") {
@@ -1658,6 +1861,14 @@ export component AppWindow inherits Window {
                 root.control("clutch", false);
                 return accept;
             }
+            if (event.text == Key.LeftArrow) {
+                root.control("steer-left", false);
+                return accept;
+            }
+            if (event.text == Key.RightArrow) {
+                root.control("steer-right", false);
+                return accept;
+            }
             if (event.text == "d" || event.text == "D") {
                 root.control("brake", false);
                 return accept;
@@ -1676,6 +1887,10 @@ export component AppWindow inherits Window {
             }
             if (event.text == "r" || event.text == "R") {
                 root.control("repair", false);
+                return accept;
+            }
+            if (event.text == "o" || event.text == "O") {
+                root.control("drivetrain", false);
                 return accept;
             }
             reject
@@ -1754,8 +1969,17 @@ export component AppWindow inherits Window {
                         limiter <=> root.limiter-enabled;
                         traction <=> root.traction-enabled;
                         quickshift <=> root.quickshift-enabled;
+                        rain <=> root.rain-enabled;
+                        tread-remaining <=> root.tread-remaining;
+                        water-depth <=> root.water-depth;
+                        body-visible <=> root.body-visible;
+                        transmission-visible <=> root.transmission-visible;
+                        tires-visible <=> root.tires-visible;
+                        setup-status: root.setup-status;
+                        save-setup => { root.save-setup(); }
                         turbo-sound <=> root.turbo-sound;
                         has-turbo: root.has-turbo;
+                        has-tires: root.has-tires;
                         volume <=> root.volume;
                         languages: root.languages;
                         language <=> root.language;
@@ -1880,6 +2104,21 @@ export component AppWindow inherits Window {
                                             }
                                         }
 
+                                        HorizontalLayout {
+                                            alignment: center;
+                                            spacing: 6px;
+                                            KeyCap {
+                                                label: "O";
+                                            }
+                                            Text {
+                                                text: root.drivetrain-name;
+                                                color: Theme.text;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+
                                         if root.has-turbo: VerticalLayout {
                                             spacing: 6px;
                                             HorizontalLayout {
@@ -1995,6 +2234,10 @@ export component AppWindow inherits Window {
                     output: root.output;
                     output-gauge: root.output-gauge;
                     gear: root.gear;
+                    drivetrain-name: root.drivetrain-name;
+                    front-tire: root.info-front-tire;
+                    rear-tire: root.info-rear-tire;
+                    has-tires: root.has-tires;
                     throttle: root.throttle;
                     clutch: root.clutch;
                     brake: root.brake;

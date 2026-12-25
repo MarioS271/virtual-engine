@@ -9,13 +9,14 @@ Physics and sound run in the audio callback at 48 kHz on the same clock: each cy
 - **Cockpit:** rev counter and a second gauge for whatever the gearbox drives (speedometer for a car, propeller speed for the aero engine), gear indicator with shift lights, boost gauge, pedal display
 - **Engine view (3D):**
   - crankshaft, rods, pistons, valves, camshafts, headers and turbochargers, in sync with the sound; for the two-stroke the ports, reed valve, carburettor and expansion chamber
+  - exposed vehicle chassis, steering wheels, tyres with tread, brakes and transmission; the Audi R8 body can be shown or removed
   - combustion chamber with intake charge, spark and flame
   - headers that glow under load
   - flames from the tailpipes on overrun pops, also with the pop sound switched off
   - motion blur at high engine speed
-- **Eleven engines**, each with its own gearbox, sound and load: a vehicle, or a propeller on a test stand
+- **Thirteen engines**, each with its own gearbox, sound and load: a vehicle, or a propeller on a test stand
 - **Slow motion** down to 1/100: the simulation runs slower while every single firing pulse still sounds real. The pedals respond in real time.
-- **Options:** overrun pops, rev limiter, traction control, quickshifter, turbo sound (off, blow-off valve "Pssh", compressor surge "Stututu")
+- **Options:** overrun pops, rev limiter, traction control, quickshifter, turbo sound, rain, tread and standing-water depth; hide the body, transmission or tyres, and save a setup per vehicle
 - **Traction control** (on by default): when the tyres cannot take the engine's torque, it takes power away and lets them slip only a few percent, so the engine speed stays tied to the road speed. Switched off, a strong car spins its wheels up to the limiter while it is still slow.
 - **Quickshifter** (off by default): changes from one gear to another without the clutch. It opens and closes the clutch itself, cuts the ignition on upshifts and blips the throttle on downshifts. A gear change takes as long as the vehicle's gearbox: over half a second in the estate, 0.15 s in the hypercar, followed by a short rest before the next one. Every gear audibly clunks into place. It refuses a downshift that would push the engine past its limiter. Pulling away from neutral needs the clutch.
 - **Pulling away without gas** works as in a real car: let the clutch come up evenly over a second or two and the idle control holds the engine (raising the idle a little while the clutch slips). Let it come up too fast and the engine stalls. On the keyboard, releasing `Shift` when pulling away in first gear lets the clutch come up through the bite point by itself, lingering there without gas until the car rolls; in every other case it comes up quickly.
@@ -34,9 +35,11 @@ Physics and sound run in the audio callback at 48 kHz on the same clock: each cy
 | V8 6.2 Crossplane | V8 90°, crossplane crank, cam-in-block |
 | V8 3.9 Flat-Plane | V8 90°, flat-plane crank |
 | V12 6.5 NA | V12 60° |
+| Audi R8 5.2 FSI V10 | 90° naturally aspirated V10, seven-speed gearbox and quattro |
 | X24 9.6 NA | X, four banks of six cylinders at 90°, four rods on each crank pin; drives a monster hypercar |
 | Radial 7 7.0 Aero | Radial, 7 cylinders, air-cooled, master and articulated rods; drives a wooden propeller on a test stand through the gearbox |
 | Single 125 Two-Stroke | Single-cylinder two-stroke, reed valve, expansion chamber; fires every turn, with a narrow power band and an irregular "ring-ding" at light load; drives a sport bike |
+| Moped 50 Two-Stroke | 50 cc single-cylinder two-stroke; drives a lightweight moped with a three-speed gearbox |
 
 ## Controls
 
@@ -55,6 +58,8 @@ The layout is made for two hands on a 60% keyboard.
 | `R` | Fit a new engine (after an engine failure) |
 | `,` / `.` | Slow motion slower / faster |
 | `M` | Switch between cockpit and engine view |
+| `O` | Switch drivetrain: FWD → RWD → AWD |
+| `←` / `→` | Steer |
 
 In the engine view, dragging with the mouse rotates the camera, the scroll wheel zooms and a double-click resets the view.
 
@@ -69,6 +74,7 @@ Any common game controller works (Xbox, PlayStation, Switch Pro, 8BitDo and othe
 | Right trigger | Throttle |
 | Left trigger | Brake |
 | Left stick down | Clutch |
+| Left stick left / right | Steer |
 | Right stick up / down | Throttle / brake (for controllers without analog triggers) |
 | Right / left bumper | Shift up / down |
 | D-pad up / down | Shift up / down |

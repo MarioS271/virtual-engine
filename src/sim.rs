@@ -2,7 +2,7 @@
 //! and the simulation share one clock.
 
 use crate::engines::{self, EngineSpec};
-use crate::shared::{EngineState, Hint, Shared, TurboSound};
+use crate::shared::{Drivetrain, EngineState, Hint, Shared, TurboSound};
 use crate::synth::{Synth, SynthInput};
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
@@ -23,7 +23,11 @@ fn engagement(pedal: f32) -> f32 {
 }
 
 fn approach(x: f32, target: f32, up: f32, down: f32, dt: f32) -> f32 {
-    if target > x { (x + up * dt).min(target) } else { (x - down * dt).max(target) }
+    if target > x {
+        (x + up * dt).min(target)
+    } else {
+        (x - down * dt).max(target)
+    }
 }
 
 #[derive(Default)]
@@ -69,6 +73,8 @@ struct State {
     shift_rest: f32,
     /// Share of the engine's torque the traction control allows, 0..1.
     tc: f32,
+    /// Smoothed steering-wheel input, -1..1.
+    steering: f32,
 }
 
 /// Pause after a quickshift before the next one starts, in simulation seconds. Without it a
@@ -125,6 +131,9 @@ struct Options {
     limiter: bool,
     quickshift: bool,
     traction: bool,
+    rain: bool,
+    tread_remaining: f32,
+    water_depth_mm: f32,
 }
 
 pub struct Sim {
@@ -143,19 +152,51 @@ pub struct Sim {
 }
 
 impl Sim {
+    fn drivetrain_grip(drivetrain: i32, load_grip: f32) -> f32 {
+        match Drivetrain::from_i32(drivetrain) {
+            Drivetrain::Fwd => load_grip * 0.55,
+            Drivetrain::Rwd => load_grip * 0.55,
+            Drivetrain::Awd => load_grip,
+        }
+    }
+
     pub fn new(shared: Arc<Shared>, fs: f32) -> Self {
         let specs = engines::all();
         let idx = shared.engine.load(Relaxed).min(specs.len() - 1);
         let synth = Synth::new(&specs[idx], fs);
-        let opts = Options { pops: true, limiter: true, quickshift: false, traction: true };
-        let mut sim = Self { shared, specs, idx, fs, dt: 1.0 / fs, st: State::default(), synth, opts, scale: 1.0, time: 0.0 };
+        let opts = Options {
+            pops: true,
+            limiter: true,
+            quickshift: false,
+            traction: true,
+            rain: false,
+            tread_remaining: 1.0,
+            water_depth_mm: 3.0,
+        };
+        let mut sim = Self {
+            shared,
+            specs,
+            idx,
+            fs,
+            dt: 1.0 / fs,
+            st: State::default(),
+            synth,
+            opts,
+            scale: 1.0,
+            time: 0.0,
+        };
         sim.reset();
         sim
     }
 
     /// Fresh car, standing in neutral, engine being started.
     fn reset(&mut self) {
-        self.st = State { cranking: true, idle_i: 0.12, tc: 1.0, ..State::default() };
+        self.st = State {
+            cranking: true,
+            idle_i: 0.12,
+            tc: 1.0,
+            ..State::default()
+        };
     }
 
     fn spec(&self) -> &EngineSpec {
@@ -174,7 +215,15 @@ impl Sim {
         if sh.repair.swap(false, Relaxed) && self.st.blown {
             self.reset();
         }
-        self.opts = Options { pops: sh.pops_on.load(Relaxed), limiter: sh.limiter_on.load(Relaxed), quickshift: sh.quickshift_on.load(Relaxed), traction: sh.traction_on.load(Relaxed) };
+        self.opts = Options {
+            pops: sh.pops_on.load(Relaxed),
+            limiter: sh.limiter_on.load(Relaxed),
+            quickshift: sh.quickshift_on.load(Relaxed),
+            traction: sh.traction_on.load(Relaxed),
+            rain: sh.rain_on.load(Relaxed),
+            tread_remaining: sh.tread_remaining.load().clamp(0.0, 1.0),
+            water_depth_mm: sh.water_depth_mm.load().clamp(0.0, 8.0),
+        };
         self.synth.turbo_sound = TurboSound::from_i32(sh.turbo_sound.load(Relaxed));
         self.scale = sh.time_scale.load().clamp(0.001, 1.0);
         self.synth.set_time_scale(self.scale);
@@ -218,14 +267,20 @@ impl Sim {
         sh.brake_pos.store(s.brake);
         sh.boost.store(s.boost);
         sh.crank.store(self.synth.crank());
-        sh.firing.store(s.running && !s.limiter_cut && !s.fuel_cut && !s.shift_cut && !s.blown, Relaxed);
+        sh.firing.store(
+            s.running && !s.limiter_cut && !s.fuel_cut && !s.shift_cut && !s.blown,
+            Relaxed,
+        );
         sh.load.store(s.map);
         for (pipe, flame) in sh.flames.iter().enumerate() {
             flame.store(self.synth.flame(pipe));
         }
         sh.gear.store(s.gear as i32, Relaxed);
         let overrev = s.omega * RAD_TO_RPM > self.spec().limiter_rpm;
-        sh.limiter.store((s.limiter_cut && s.running) || (overrev && !s.blown), Relaxed);
+        sh.limiter.store(
+            (s.limiter_cut && s.running) || (overrev && !s.blown),
+            Relaxed,
+        );
         let state = if s.blown {
             EngineState::Blown
         } else if s.cranking {
@@ -275,7 +330,11 @@ impl Sim {
         // unless the quickshifter changes from one gear to another.
         if target == 0 || self.st.clutch > 0.65 {
             self.st.gear = target;
-            self.synth.trigger_clunk(if target == 0 { CLUNK_NEUTRAL } else { CLUNK_MANUAL });
+            self.synth.trigger_clunk(if target == 0 {
+                CLUNK_NEUTRAL
+            } else {
+                CLUNK_MANUAL
+            });
         } else if self.opts.quickshift && self.st.gear > 0 {
             let spec = self.spec();
             let rpm_after = self.st.w_out * spec.gearbox.ratio(target) * RAD_TO_RPM;
@@ -283,7 +342,11 @@ impl Sim {
                 self.shared.hint(Hint::TooFastToDownshift);
             } else {
                 let dur = spec.gearbox.shift_s;
-                self.st.quickshift = Some(Quickshift { target, t: 0.0, dur });
+                self.st.quickshift = Some(Quickshift {
+                    target,
+                    t: 0.0,
+                    dur,
+                });
             }
         } else {
             self.synth.trigger_grind();
@@ -307,13 +370,24 @@ impl Sim {
         // it starts to bite, as a driver's foot would: it waits while the engine bogs down and
         // comes up once the car rolls.
         s.throttle = approach(s.throttle, gas, 7.0, 9.0, self.dt);
+        s.steering = approach(
+            s.steering,
+            self.shared.steering_input.load().clamp(-1.0, 1.0),
+            2.5,
+            2.5,
+            self.dt,
+        );
         let pulling_away = s.gear == 1 && s.w_out * e.gearbox.ratio(1) * RAD_TO_RPM < e.idle_rpm;
         let c_rate = if !clutch_by_key || clutch > 0.0 {
             9.0
         } else if !pulling_away || s.clutch > BITE || s.clutch < 0.12 {
             5.0
         } else if gas < 0.05 {
-            if s.omega * RAD_TO_RPM > 0.85 * e.idle_rpm { 0.3 } else { 0.0 }
+            if s.omega * RAD_TO_RPM > 0.85 * e.idle_rpm {
+                0.3
+            } else {
+                0.0
+            }
         } else {
             1.3
         };
@@ -343,7 +417,10 @@ impl Sim {
         // Meanwhile it brings the engine towards the speed of the new gear: it cuts the ignition
         // above it (upshift) and blips the throttle below it (downshift).
         let (shift_cut, blip) = match shift_rpm {
-            Some(want) => (rpm > 1.02 * want, ((0.98 * want - rpm) / (0.08 * want.max(100.0))).clamp(0.0, 1.0)),
+            Some(want) => (
+                rpm > 1.02 * want,
+                ((0.98 * want - rpm) / (0.08 * want.max(100.0))).clamp(0.0, 1.0),
+            ),
             None => (false, 0.0),
         };
         s.shift_cut = shift_cut;
@@ -356,7 +433,11 @@ impl Sim {
             s.blown_t += dt;
         } else {
             let over = rpm / e.critical_rpm() - 1.0;
-            s.strain = if over > 0.0 { s.strain + dt * (1.0 + 4.0 * over) / FAILURE_DELAY } else { (s.strain - dt / FAILURE_DELAY).max(0.0) };
+            s.strain = if over > 0.0 {
+                s.strain + dt * (1.0 + 4.0 * over) / FAILURE_DELAY
+            } else {
+                (s.strain - dt / FAILURE_DELAY).max(0.0)
+            };
             if s.strain >= 1.0 {
                 s.blown = true;
                 s.running = false;
@@ -398,7 +479,11 @@ impl Sim {
             s.idle_i = (s.idle_i + err * IDLE_KI * dt).clamp(0.0, 0.5);
         }
         let kp = if slipping { IDLE_KP * 2.5 } else { IDLE_KP };
-        let idle_thr = if s.running { (s.idle_i + err * kp).clamp(0.0, if slipping { 1.0 } else { 0.9 }) } else { 0.0 };
+        let idle_thr = if s.running {
+            (s.idle_i + err * kp).clamp(0.0, if slipping { 1.0 } else { 0.9 })
+        } else {
+            0.0
+        };
         let plate = s.throttle.max(idle_thr).max(blip);
 
         // Rev limiter with hysteresis, and fuel cut on overrun.
@@ -414,7 +499,11 @@ impl Sim {
         } else if rpm > e.idle_rpm + 700.0 {
             s.fuel_cut = true;
         }
-        s.lift_time = if s.throttle < 0.02 { s.lift_time + dt } else { 0.0 };
+        s.lift_time = if s.throttle < 0.02 {
+            s.lift_time + dt
+        } else {
+            0.0
+        };
 
         s.map += (plate - s.map) * (dt / 0.045).min(1.0);
 
@@ -440,16 +529,31 @@ impl Sim {
         };
 
         let load = &e.load;
+        let drivetrain = self.shared.drivetrain.load(Relaxed);
+        let speed = load.passing_speed(s.w_out);
+        let steering_angle = load.steering_angle(speed, s.steering);
+        self.shared.steering_angle.store(steering_angle);
+        let tire_grip = load.grip_at(
+            speed,
+            self.opts.rain,
+            self.opts.tread_remaining,
+            self.opts.water_depth_mm,
+        );
 
         // Traction control: while the tyres spin (the clutch holds, but the engine runs ahead of
         // the wheels because they cannot take its torque), it takes torque away until they grip.
         let wheelspin = if self.opts.traction && s.gear > 0 {
             let ratio = e.gearbox.ratio(s.gear);
             let w_d = s.w_out * ratio;
-            let tyre_limited = e.clutch_capacity() * eng > load.grip() / ratio;
+            let tyre_limited =
+                e.clutch_capacity() * eng > Self::drivetrain_grip(drivetrain, tire_grip) / ratio;
             // Relative slip; at low speed a margin of some 1000 rpm, so it does not bog the
             // engine down when pulling away.
-            if tyre_limited { (s.omega - w_d) / w_d.max(110.0) } else { 0.0 }
+            if tyre_limited {
+                (s.omega - w_d) / w_d.max(110.0)
+            } else {
+                0.0
+            }
         } else {
             0.0
         };
@@ -462,22 +566,33 @@ impl Sim {
         let fric = e.friction(rpm);
         let pump = e.pumping(rpm) * (1.0 - s.map);
         let spin = (s.omega / 20.0).min(1.0);
-        let t_comb = if combust { (e.torque_at(rpm) + fric) * s.map * turbo_factor * s.tc } else { 0.0 };
+        let t_comb = if combust {
+            (e.torque_at(rpm) + fric) * s.map * turbo_factor * s.tc
+        } else {
+            0.0
+        };
         // A destroyed engine seizes.
-        let t_seize = if s.blown { 3.0 * e.max_torque() * (s.omega / 5.0).min(1.0) } else { 0.0 };
+        let t_seize = if s.blown {
+            3.0 * e.max_torque() * (s.omega / 5.0).min(1.0)
+        } else {
+            0.0
+        };
         let t_e = t_comb + t_start - (fric + pump) * spin - t_seize;
 
         // Drivetrain. The clutch transmits whatever torque keeps both sides at the same speed,
         // up to its capacity; beyond that it slips. The load is seen through the gear ratio.
-        let t_load = load.drag(s.w_out, s.brake);
+        let cornering_drag = load.cornering_drag(speed, steering_angle, tire_grip);
+        let t_load = load.drag(s.w_out, s.brake) + cornering_drag;
         let (t_clutch, ratio) = if s.gear > 0 {
             let ratio = e.gearbox.ratio(s.gear);
             let i_d = load.inertia() / (ratio * ratio);
             let w_d = s.w_out * ratio;
             let t_d = -t_load / ratio;
             // Clutch capacity, and the load's grip seen from the engine: beyond it the wheels spin.
-            let cap = (e.clutch_capacity() * eng).min(load.grip() / ratio);
-            let lock = (s.omega - w_d + dt * (t_e / e.inertia - t_d / i_d)) / (dt * (1.0 / e.inertia + 1.0 / i_d));
+            let cap = (e.clutch_capacity() * eng)
+                .min(Self::drivetrain_grip(drivetrain, tire_grip) / ratio);
+            let lock = (s.omega - w_d + dt * (t_e / e.inertia - t_d / i_d))
+                / (dt * (1.0 / e.inertia + 1.0 / i_d));
             (lock.clamp(-cap, cap), ratio)
         } else {
             (0.0, 0.0)
@@ -486,8 +601,15 @@ impl Sim {
         s.w_out = (s.w_out + dt * (t_clutch * ratio - t_load) / load.inertia()).max(0.0);
 
         // Pops happen whether or not they are heard: the 3D view shows them as flames.
-        let pops = if s.running && (s.fuel_cut || s.limiter_cut || shift_cut) && rpm > 0.45 * e.redline_rpm {
-            let fade = if s.limiter_cut { 0.5 } else { (1.0 - s.lift_time / 2.5).max(0.0) };
+        let pops = if s.running
+            && (s.fuel_cut || s.limiter_cut || shift_cut)
+            && rpm > 0.45 * e.redline_rpm
+        {
+            let fade = if s.limiter_cut {
+                0.5
+            } else {
+                (1.0 - s.lift_time / 2.5).max(0.0)
+            };
             e.sound.pops * fade
         } else {
             0.0
@@ -502,7 +624,11 @@ impl Sim {
             throttle: s.throttle,
             boost: s.boost,
             speed: load.passing_speed(s.w_out),
-            shaft_rps: if s.gear > 0 && eng > 0.5 { s.w_out * e.gearbox.final_drive / TAU } else { 0.0 },
+            shaft_rps: if s.gear > 0 && eng > 0.5 {
+                s.w_out * e.gearbox.final_drive / TAU
+            } else {
+                0.0
+            },
             cranking: s.cranking,
             pops,
             pops_audible: self.opts.pops,
@@ -542,7 +668,15 @@ mod tests {
             let sh = Arc::new(Shared::new());
             sh.engine.store(idx, Relaxed);
             sh.volume.store(1.0);
-            Self { sim: Sim::new(sh.clone(), FS), sh, buf: vec![0.0; BLOCK * 2], t: 0.0, peak: 0.0, acc: 0.0, n: 0 }
+            Self {
+                sim: Sim::new(sh.clone(), FS),
+                sh,
+                buf: vec![0.0; BLOCK * 2],
+                t: 0.0,
+                peak: 0.0,
+                acc: 0.0,
+                n: 0,
+            }
         }
 
         fn run(&mut self, secs: f32) {
@@ -585,8 +719,17 @@ mod tests {
             r.run(1.0);
             let idle_rms = r.take_rms();
             let idle = r.rpm();
-            assert_eq!(r.sh.state.load(Relaxed), EngineState::Running as i32, "{} not running", spec.name.en);
-            assert!((idle - spec.idle_rpm).abs() < 0.12 * spec.idle_rpm, "{}: idle at {idle}", spec.name.en);
+            assert_eq!(
+                r.sh.state.load(Relaxed),
+                EngineState::Running as i32,
+                "{} not running",
+                spec.name.en
+            );
+            assert!(
+                (idle - spec.idle_rpm).abs() < 0.12 * spec.idle_rpm,
+                "{}: idle at {idle}",
+                spec.name.en
+            );
 
             // Launch in first gear and run through the gears.
             r.sh.clutch.store(1.0);
@@ -606,7 +749,12 @@ mod tests {
                 if t_target.is_none() && r.reading() >= target {
                     t_target = Some(r.t - t0);
                 }
-                assert_ne!(r.sh.state.load(Relaxed), EngineState::Stalled as i32, "{} stalled", spec.name.en);
+                assert_ne!(
+                    r.sh.state.load(Relaxed),
+                    EngineState::Stalled as i32,
+                    "{} stalled",
+                    spec.name.en
+                );
                 let gear = r.sh.gear.load(Relaxed) as usize;
                 let engaged = r.sh.clutch_pos.load() < 0.02;
                 if engaged && r.rpm() > 0.95 * spec.redline_rpm && gear < spec.gearbox.gears.len() {
@@ -634,7 +782,12 @@ mod tests {
                 gas_rms,
                 r.peak
             );
-            assert!(t_target.is_some(), "{} never reached {target} {}", spec.name.en, gauge.unit.en);
+            assert!(
+                t_target.is_some(),
+                "{} never reached {target} {}",
+                spec.name.en,
+                gauge.unit.en
+            );
         }
     }
 
@@ -655,7 +808,11 @@ mod tests {
         r.sh.repair.store(true, Relaxed);
         r.run(0.1);
         assert_eq!(r.sh.gear.load(Relaxed), 1, "repair reset the gearbox");
-        assert!(r.rpm() > 0.9 * rpm, "repair reset the engine: {rpm} -> {}", r.rpm());
+        assert!(
+            r.rpm() > 0.9 * rpm,
+            "repair reset the engine: {rpm} -> {}",
+            r.rpm()
+        );
         assert!(!r.sh.repair.load(Relaxed), "request left pending");
     }
 
@@ -700,7 +857,11 @@ mod tests {
             if traction {
                 assert!(slip < 0.08, "engine {} rpm, wheels {wheels} rpm", r.rpm());
             } else {
-                assert!(slip > 0.5, "no wheelspin without traction control: engine {} rpm, wheels {wheels} rpm", r.rpm());
+                assert!(
+                    slip > 0.5,
+                    "no wheelspin without traction control: engine {} rpm, wheels {wheels} rpm",
+                    r.rpm()
+                );
             }
         }
     }
@@ -736,9 +897,18 @@ mod tests {
                     let_up(&mut r, 2.0);
                 }
                 r.run(4.0);
-                assert_eq!(r.sh.state.load(Relaxed), EngineState::Running as i32, "{} stalled ({how})", spec.name.en);
+                assert_eq!(
+                    r.sh.state.load(Relaxed),
+                    EngineState::Running as i32,
+                    "{} stalled ({how})",
+                    spec.name.en
+                );
                 let wheels = r.sh.out_speed.load() * spec.gearbox.ratio(1) * RAD_TO_RPM;
-                assert!(wheels > 0.8 * spec.idle_rpm, "{} did not pull away ({how}): wheels at {wheels} rpm", spec.name.en);
+                assert!(
+                    wheels > 0.8 * spec.idle_rpm,
+                    "{} did not pull away ({how}): wheels at {wheels} rpm",
+                    spec.name.en
+                );
             }
         }
 
@@ -761,7 +931,11 @@ mod tests {
         r.sim.st.w_out = 60.0 / r.sim.spec().load.reading(1.0);
         r.sh.clutch.store(0.0);
         r.run(0.3);
-        assert!(r.sh.clutch_pos.load() < 0.01, "clutch still at {} after an upshift", r.sh.clutch_pos.load());
+        assert!(
+            r.sh.clutch_pos.load() < 0.01,
+            "clutch still at {} after an upshift",
+            r.sh.clutch_pos.load()
+        );
     }
 
     #[test]
@@ -789,7 +963,13 @@ mod tests {
             r.sh.gas.store(1.0);
             let mut last = Vec::new();
             while r.sh.state.load(Relaxed) != EngineState::Blown as i32 {
-                assert!(r.t < 20.0, "{} never reached {} rpm (stuck at {})", spec.name.en, spec.critical_rpm(), r.rpm());
+                assert!(
+                    r.t < 20.0,
+                    "{} never reached {} rpm (stuck at {})",
+                    spec.name.en,
+                    spec.critical_rpm(),
+                    r.rpm()
+                );
                 r.take_rms();
                 r.run(0.05);
                 last.push(r.take_rms());
@@ -799,8 +979,19 @@ mod tests {
             r.run(0.5);
             let boom_rms = r.take_rms();
             r.run(1.5);
-            println!("{:<20} blew at {:>5.0}: engine {:.3}  boom {:.3}  rpm after {:.0}", spec.name.en, spec.critical_rpm(), engine_rms, boom_rms, r.rpm());
-            assert!(boom_rms <= engine_rms * 1.05 && boom_rms > engine_rms * 0.5, "{}: boom {boom_rms} vs engine {engine_rms}", spec.name.en);
+            println!(
+                "{:<20} blew at {:>5.0}: engine {:.3}  boom {:.3}  rpm after {:.0}",
+                spec.name.en,
+                spec.critical_rpm(),
+                engine_rms,
+                boom_rms,
+                r.rpm()
+            );
+            assert!(
+                boom_rms <= engine_rms * 1.05 && boom_rms > engine_rms * 0.5,
+                "{}: boom {boom_rms} vs engine {engine_rms}",
+                spec.name.en
+            );
             assert!(r.rpm() < 1.0, "{} did not seize", spec.name.en);
 
             // Starting a blown engine does nothing; a new engine runs again.
@@ -830,7 +1021,10 @@ mod tests {
             r.run(0.01);
         }
         let delay = r.t - over_at;
-        assert!(delay > 0.3 && delay < 0.7, "blew {delay} s after passing {crit} rpm");
+        assert!(
+            delay > 0.3 && delay < 0.7,
+            "blew {delay} s after passing {crit} rpm"
+        );
     }
 
     #[test]
@@ -862,7 +1056,11 @@ mod tests {
         let elapsed = r.sh.sim_time.load() - t0;
         assert!((elapsed - 0.2).abs() < 0.01, "sim time advanced {elapsed}");
         assert_eq!(r.sh.state.load(Relaxed), EngineState::Running as i32);
-        assert!((r.rpm() - 650.0).abs() < 80.0, "idle in slow motion at {}", r.rpm());
+        assert!(
+            (r.rpm() - 650.0).abs() < 80.0,
+            "idle in slow motion at {}",
+            r.rpm()
+        );
 
         // The pedal follows in real time, the engine revs up 20 times slower.
         r.sh.gas.store(1.0);
@@ -873,7 +1071,11 @@ mod tests {
         assert!(r.sh.clutch_pos.load() > 0.99, "clutch pedal slowed down");
         r.sh.clutch.store(0.0);
         r.run(0.7);
-        assert!(r.rpm() < 2000.0, "revved too fast in slow motion: {}", r.rpm());
+        assert!(
+            r.rpm() < 2000.0,
+            "revved too fast in slow motion: {}",
+            r.rpm()
+        );
     }
 
     #[test]
@@ -897,7 +1099,12 @@ mod tests {
             // Pulling away still needs the clutch.
             r.sh.shift.store(1, Relaxed);
             r.run(0.1);
-            assert_eq!(r.sh.gear.load(Relaxed), 0, "{}: engaged first gear without clutch", spec.name.en);
+            assert_eq!(
+                r.sh.gear.load(Relaxed),
+                0,
+                "{}: engaged first gear without clutch",
+                spec.name.en
+            );
             r.sh.clutch.store(1.0);
             r.run(0.3);
             r.sh.shift.store(1, Relaxed);
@@ -906,7 +1113,10 @@ mod tests {
             r.sh.clutch.store(0.0);
             // Revved up in first gear, clutch closed and the wheels gripping.
             let in_first = |r: &Run| r.sh.out_speed.load() * spec.gearbox.ratio(1) * RAD_TO_RPM;
-            while r.rpm() < 0.85 * spec.redline_rpm || r.sh.clutch_pos.load() > 0.0 || r.rpm() > 1.02 * in_first(&r) {
+            while r.rpm() < 0.85 * spec.redline_rpm
+                || r.sh.clutch_pos.load() > 0.0
+                || r.rpm() > 1.02 * in_first(&r)
+            {
                 assert!(r.t < 30.0, "{} never revved up in first gear", spec.name.en);
                 r.run(0.01);
             }
@@ -918,20 +1128,38 @@ mod tests {
             let mut opened = false;
             while r.sh.gear.load(Relaxed) != 2 || r.sh.clutch_pos.load() > 0.0 {
                 opened |= r.sh.clutch_pos.load() > 0.99;
-                assert!(r.t - t0 < spec.gearbox.shift_s + 0.05, "{}: upshift took too long", spec.name.en);
+                assert!(
+                    r.t - t0 < spec.gearbox.shift_s + 0.05,
+                    "{}: upshift took too long",
+                    spec.name.en
+                );
                 r.run(0.01);
             }
             let took = r.t - t0;
             assert!(opened, "{}: clutch never opened", spec.name.en);
-            assert!(took > 0.9 * spec.gearbox.shift_s - 0.01, "{}: upshift too quick ({took} s)", spec.name.en);
+            assert!(
+                took > 0.9 * spec.gearbox.shift_s - 0.01,
+                "{}: upshift too quick ({took} s)",
+                spec.name.en
+            );
             // A big drop in revs makes the closed clutch slip for a moment before it locks.
             // Off the gas, so that wheelspin in second gear does not count as slip.
             r.sh.gas.store(0.0);
             r.run(0.3);
             let ratio = spec.gearbox.ratio(2);
             let synced = r.sh.out_speed.load() * ratio * RAD_TO_RPM;
-            assert!((r.rpm() - synced).abs() < 0.05 * synced, "{}: {} rpm, gear wants {synced}", spec.name.en, r.rpm());
-            assert_eq!(r.sh.state.load(Relaxed), EngineState::Running as i32, "{} stopped", spec.name.en);
+            assert!(
+                (r.rpm() - synced).abs() < 0.05 * synced,
+                "{}: {} rpm, gear wants {synced}",
+                spec.name.en,
+                r.rpm()
+            );
+            assert_eq!(
+                r.sh.state.load(Relaxed),
+                EngineState::Running as i32,
+                "{} stopped",
+                spec.name.en
+            );
 
             // Brake until first gear fits again, then shift down: the blip brings the engine up
             // to speed.
@@ -944,10 +1172,26 @@ mod tests {
             let before = r.rpm();
             r.sh.shift.store(-1, Relaxed);
             r.run(spec.gearbox.shift_s + 0.05);
-            assert_eq!(r.sh.gear.load(Relaxed), 1, "{}: downshift refused", spec.name.en);
+            assert_eq!(
+                r.sh.gear.load(Relaxed),
+                1,
+                "{}: downshift refused",
+                spec.name.en
+            );
             let synced = r.sh.out_speed.load() * spec.gearbox.ratio(1) * RAD_TO_RPM;
-            assert!(r.rpm() > before && (r.rpm() - synced).abs() < 0.05 * synced, "{}: {} rpm after downshift, gear wants {synced}", spec.name.en, r.rpm());
-            println!("{:<21} upshift {:.3} s, downshift {:.0} -> {:.0} rpm", spec.name.en, took, before, r.rpm());
+            assert!(
+                r.rpm() > before && (r.rpm() - synced).abs() < 0.05 * synced,
+                "{}: {} rpm after downshift, gear wants {synced}",
+                spec.name.en,
+                r.rpm()
+            );
+            println!(
+                "{:<21} upshift {:.3} s, downshift {:.0} -> {:.0} rpm",
+                spec.name.en,
+                took,
+                before,
+                r.rpm()
+            );
         }
     }
 
@@ -968,7 +1212,10 @@ mod tests {
         r.sh.shift.store(-1, Relaxed);
         r.run(0.5);
         assert_eq!(r.sh.gear.load(Relaxed), 4);
-        assert_eq!(r.sh.hint_code.load(Relaxed), Hint::TooFastToDownshift as u32);
+        assert_eq!(
+            r.sh.hint_code.load(Relaxed),
+            Hint::TooFastToDownshift as u32
+        );
         assert_ne!(r.sh.state.load(Relaxed), EngineState::Blown as i32);
     }
 }
